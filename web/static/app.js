@@ -238,7 +238,7 @@ async function boot() {
   if (TG?.initData) {
     TG.ready();
     TG.expand();
-    try { TG.setHeaderColor('#101311'); } catch {}
+    try { TG.setHeaderColor('#111214'); } catch {}
     return doTelegram();
   }
   return showGate({ resume: true });
@@ -578,7 +578,9 @@ function resetFilters() {
 }
 
 function renderEmpty(bots) {
-  $('#bots-empty').hidden = bots.length > 0;
+  const empty = $('#bots-empty');
+  empty.hidden = bots.length > 0;
+  empty.classList.toggle('has-device', S.stateReady && !S.bots.length);
   if (bots.length) return;
   const title = $('#bots-empty-title');
   const text = $('#bots-empty-text');
@@ -618,14 +620,18 @@ function renderBots() {
     const favorite = favorites.has(favoriteKey(bot));
     const busy = S.pendingBots.has(bot.id);
     const nick = bot.nickname || `Аккаунт #${bot.id}`;
+    const initials = nick.split(/[\s_-]+/).filter(Boolean).slice(0, 2).map(part => [...part][0]).join('');
     const task = TASK_NAMES[bot.task] || bot.task || '—';
     const note = bot.lvl?.phase || '';
     const card = document.createElement('article');
     card.className = 'bot' + (picked ? ' picked' : '');
     card.dataset.botId = String(bot.id);
+    card.dataset.kind = kind;
     card.innerHTML = `
       <div class="bot-top">
-        ${S.selectMode ? `<input type="checkbox" aria-label="Выбрать ${esc(nick)}" ${picked ? 'checked' : ''}>` : ''}
+        ${S.selectMode
+          ? `<input type="checkbox" aria-label="Выбрать ${esc(nick)}" ${picked ? 'checked' : ''}>`
+          : `<span class="bot-avatar" aria-hidden="true">${esc(initials)}</span>`}
         <div class="bot-top-main"><h3 class="bot-name">${esc(nick)}</h3>
           <div class="bot-srv">${esc(bot.server || 'Сервер не задан')} <span class="bot-id">· #${esc(bot.id)}</span></div>
         </div>

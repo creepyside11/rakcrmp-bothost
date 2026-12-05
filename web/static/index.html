@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#101311">
+  <meta name="theme-color" content="#111214">
   <meta name="color-scheme" content="dark">
   <title>RakCRMP</title>
-  <link rel="icon" href="/logo.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/style.css?v=neonav-3">
+  <link rel="icon" href="/logo.svg?v=neonav-4" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css?v=neonav-4">
   <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
-  <script src="/app.js?v=neonav-3" defer></script>
+  <script src="/app.js?v=neonav-4" defer></script>
 </head>
 <body>
   <div id="gate" class="gate">
@@ -38,7 +38,7 @@
     <aside class="rail">
       <button class="brand" type="button" data-open-view="accounts" aria-label="RakCRMP — аккаунты">
         <span class="brand-mark" aria-hidden="true">R</span>
-        <span><strong>RakCRMP</strong><small>Панель управления</small></span>
+        <strong>RakCRMP</strong>
       </button>
       <nav class="rail-nav" aria-label="Разделы">
         <button class="dock-btn on" data-view="accounts" aria-current="page"><span class="nav-glyph glyph-fleet" aria-hidden="true"></span>Аккаунты</button>
@@ -61,74 +61,82 @@
 
     <main id="views">
       <section class="view" data-view="accounts" aria-labelledby="accounts-title">
-        <div class="hero hero-ridge">
+        <div class="hero hero-command">
           <div class="hero-content">
             <span class="project-label" id="hero-project">Игровой проект</span>
             <h1 id="accounts-title">Парк ботов</h1>
-            <p>Состояние аккаунтов и управление сессиями.</p>
-            <button type="button" class="btn btn-solid" data-open-view="create"><span aria-hidden="true">＋</span> Добавить аккаунт</button>
+            <div class="hero-actions">
+              <button type="button" class="btn btn-solid" data-open-view="create"><span aria-hidden="true">＋</span> Добавить аккаунт</button>
+              <a class="btn hero-link" href="/manual.html"><span class="nav-glyph glyph-console" aria-hidden="true"></span>Ручное управление</a>
+            </div>
           </div>
           <div class="hero-update"><span>Обновление</span><time id="last-update">—</time></div>
         </div>
 
         <div class="stat-row" id="stat-row" aria-label="Сводка по аккаунтам"></div>
 
-        <div class="section-top">
-          <div><h2>Аккаунты</h2><p id="bots-count" class="muted" aria-live="polite"></p></div>
-          <button type="button" class="btn" id="btn-select" aria-pressed="false">Выбрать</button>
-        </div>
-        <div class="list-tools">
-          <label class="search-wrap"><span class="search-mark" aria-hidden="true"></span><input id="q" type="search" aria-label="Поиск аккаунтов" placeholder="Поиск по нику, серверу и задаче" autocomplete="off"></label>
-          <select id="server-filter" aria-label="Фильтр по серверу"><option value="">Все серверы</option></select>
-          <select id="sort-bots" aria-label="Сортировка аккаунтов">
-            <option value="status">По статусу</option><option value="name">По нику</option>
-            <option value="level">По уровню</option><option value="balance">По балансу</option>
-            <option value="id">По ID</option>
-          </select>
-        </div>
-        <div class="filter-row">
-          <div class="chips" id="filters" aria-label="Статус аккаунтов">
-            <button type="button" class="chip on" data-filter="all" aria-pressed="true">Все</button>
-            <button type="button" class="chip" data-filter="online" aria-pressed="false">В игре</button>
-            <button type="button" class="chip" data-filter="connecting" aria-pressed="false">Подключаются</button>
-            <button type="button" class="chip" data-filter="offline" aria-pressed="false">Остановлены</button>
-            <button type="button" class="chip" data-filter="issues" aria-pressed="false">Ошибки и баны</button>
+        <div class="list-controls">
+          <div class="section-top">
+            <div><h2>Аккаунты</h2><p id="bots-count" class="muted" aria-live="polite"></p></div>
+            <button type="button" class="btn" id="btn-select" aria-pressed="false">Выбрать</button>
           </div>
-          <button type="button" class="chip pin-filter" id="only-favorites" aria-pressed="false">☆ Избранное</button>
-        </div>
-        <div id="selection-tools" class="selection-tools" hidden>
-          <button type="button" class="btn btn-sm" id="pick-visible">Выбрать найденные</button>
-          <button type="button" class="btn btn-sm" id="pick-clear">Снять выбор</button>
+          <div class="list-tools">
+            <label class="search-wrap"><span class="search-mark" aria-hidden="true"></span><input id="q" type="search" aria-label="Поиск аккаунтов" placeholder="Поиск по нику, серверу и задаче" autocomplete="off"></label>
+            <select id="server-filter" aria-label="Фильтр по серверу"><option value="">Все серверы</option></select>
+            <select id="sort-bots" aria-label="Сортировка аккаунтов">
+              <option value="status">По статусу</option><option value="name">По нику</option>
+              <option value="level">По уровню</option><option value="balance">По балансу</option>
+              <option value="id">По ID</option>
+            </select>
+          </div>
+          <div class="filter-row">
+            <div class="chips" id="filters" aria-label="Статус аккаунтов">
+              <button type="button" class="chip on" data-filter="all" aria-pressed="true">Все</button>
+              <button type="button" class="chip" data-filter="online" aria-pressed="false">В игре</button>
+              <button type="button" class="chip" data-filter="connecting" aria-pressed="false">Подключаются</button>
+              <button type="button" class="chip" data-filter="offline" aria-pressed="false">Остановлены</button>
+              <button type="button" class="chip" data-filter="issues" aria-pressed="false">Ошибки и баны</button>
+            </div>
+            <button type="button" class="chip pin-filter" id="only-favorites" aria-pressed="false">☆ Избранное</button>
+          </div>
+          <div id="selection-tools" class="selection-tools" hidden>
+            <button type="button" class="btn btn-sm" id="pick-visible">Выбрать найденные</button>
+            <button type="button" class="btn btn-sm" id="pick-clear">Снять выбор</button>
+          </div>
         </div>
         <div id="bots" class="list bot-grid"></div>
-        <div class="empty" id="bots-empty" hidden>
-          <h3 id="bots-empty-title"></h3>
-          <p id="bots-empty-text"></p>
-          <button type="button" id="bots-empty-action" class="btn"></button>
+        <div class="empty fleet-empty" id="bots-empty" hidden>
+          <div class="empty-content">
+            <h3 id="bots-empty-title"></h3>
+            <p id="bots-empty-text"></p>
+            <button type="button" id="bots-empty-action" class="btn"></button>
+          </div>
         </div>
       </section>
 
       <section class="view" data-view="proxy" aria-labelledby="proxy-title" hidden>
-        <div class="hero hero-forest hero-compact">
+        <div class="hero hero-network hero-compact">
           <div class="hero-content">
             <h1 id="proxy-title">Прокси и VPN</h1>
-            <p>Подписки, адреса и состояние узлов.</p>
+            <p>Статус узлов и управление подписками.</p>
             <button type="button" class="btn btn-solid" id="vpn-sub">Добавить подписку</button>
           </div>
         </div>
         <div class="stat-row stat-row-three" id="vpn-stats"></div>
-        <div class="section-top"><div><h2>Узлы</h2><p id="vpn-results" class="muted" aria-live="polite"></p></div>
-          <button type="button" class="btn" id="vpn-refresh">Проверить узлы</button></div>
-        <div class="list-tools proxy-tools">
-          <label class="search-wrap"><span class="search-mark" aria-hidden="true"></span><input id="vpn-q" type="search" aria-label="Поиск узлов" placeholder="Имя, адрес или протокол" autocomplete="off"></label>
-          <button type="button" class="chip" id="vpn-usable" aria-pressed="false">Только рабочие</button>
+        <div class="list-controls">
+          <div class="section-top"><div><h2>Узлы</h2><p id="vpn-results" class="muted" aria-live="polite"></p></div>
+            <button type="button" class="btn" id="vpn-refresh">Проверить узлы</button></div>
+          <div class="list-tools proxy-tools">
+            <label class="search-wrap"><span class="search-mark" aria-hidden="true"></span><input id="vpn-q" type="search" aria-label="Поиск узлов" placeholder="Найти узел" autocomplete="off"></label>
+            <button type="button" class="chip" id="vpn-usable" aria-pressed="false">Только рабочие</button>
+          </div>
         </div>
         <div id="nodes" class="list"></div>
         <div class="pager" id="vpn-pager"></div>
       </section>
 
       <section class="view" data-view="create" aria-labelledby="create-title" hidden>
-        <div class="hero hero-ice hero-compact">
+        <div class="hero hero-fleet hero-compact">
           <div class="hero-content">
             <h1 id="create-title">Новые аккаунты</h1>
             <p>Выбери сервер, задачу и способ подключения.</p>
@@ -151,8 +159,8 @@
       </section>
 
       <section class="view" data-view="more" aria-labelledby="settings-title" hidden>
-        <div class="hero hero-ice hero-compact">
-          <div class="hero-content"><h1 id="settings-title">Настройки</h1><p>Проект, параметры аккаунтов и доступ.</p></div>
+        <div class="hero hero-routes hero-compact">
+          <div class="hero-content"><h1 id="settings-title">Настройки</h1></div>
         </div>
         <div class="settings-grid">
           <div class="card form">
