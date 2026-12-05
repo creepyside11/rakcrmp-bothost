@@ -21,7 +21,7 @@ const S = {
   switchPending: false, bulkPending: false, timer: null,
 };
 
-async function request(path, body) {
+async function request(path, body, signal) {
   const headers = {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (S.token) headers['X-Rak-Token'] = S.token;
@@ -31,6 +31,7 @@ async function request(path, body) {
       method: body === undefined ? 'GET' : 'POST',
       headers, credentials: 'same-origin',
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal,
     });
   } catch {
     throw new Error('Сеть недоступна');
@@ -44,7 +45,7 @@ async function request(path, body) {
   return data;
 }
 
-const api = (path, body = {}) => request('/api/' + path, body);
+const api = (path, body = {}, signal) => request('/api/' + path, body, signal);
 const getJSON = (path) => request(path);
 
 function esc(value) {
@@ -65,11 +66,15 @@ const fail = (error) => toast(error?.message || 'Действие не выпо�
 const good = (text) => toast(text, 'ok');
 
 let settleSheet = null;
+let cleanupSheet = null;
 
 function closeSheet(value = null) {
   const dialog = $('#sheet-wrap');
   const resolve = settleSheet;
+  const cleanup = cleanupSheet;
   settleSheet = null;
+  cleanupSheet = null;
+  cleanup?.();
   if (dialog.open) dialog.close();
   $('#sheet').replaceChildren();
   resolve?.(value);
@@ -635,6 +640,7 @@ function renderBots() {
       <div class="bot-foot">
         <span class="status ${kind}" title="${esc(bot.status)}"><i class="dot ${kind}"></i>${STATUS_LABELS[kind]}</span>
         <div class="bot-acts">
+          <button type="button" class="btn btn-sm" data-act="logs">Логи</button>
           <button type="button" class="btn btn-sm" data-act="details">Карточка</button>
           <button type="button" class="btn btn-sm ${isRunning(bot) ? '' : 'btn-solid'}" data-act="toggle" ${busy || S.selectMode || kind === 'banned' ? 'disabled' : ''}>${busy ? '…' : (isRunning(bot) ? 'Стоп' : 'Старт')}</button>
         </div>
@@ -643,6 +649,7 @@ function renderBots() {
     card.addEventListener('click', event => {
       const action = event.target.closest('button')?.dataset.act;
       if (action === 'favorite') toggleFavorite(bot);
+      else if (action === 'logs') showAccountLogs(bot);
       else if (action === 'details') showBotDetails(bot);
       else if (action === 'toggle') onBotAction(bot, action);
       else if (!event.target.closest('input') && S.selectMode) togglePick(bot.id);
@@ -663,9 +670,7 @@ function showBotDetails(bot) {
   const kind = statusKind(bot);
   const label = bot.nickname || `Аккаунт #${bot.id}`;
   const position = bot.position?.length === 3 ? bot.position.map(value => Number(value).toFixed(1)).join(' / ') : '—';
-  const lines = (bot.logs || []).filter(Boolean).map(line => String(line).replace(
-    /((?:пароль|password|token|токен|api[_ -]?key)\s*[:=]\s*)\S+/giu, '$1••••'
-  ));
+  const lines = (bot.logs || []).filter(Boolean);
   const progress = Number(bot.exp_percent);
   const showProgress = bot.exp_percent != null && Number.isFinite(progress);
   const sheet = openSheet(label, `
@@ -684,6 +689,7 @@ function showBotDetails(bot) {
       <button type="button" class="btn" data-detail="stats">Обновить статистику</button>
       <button type="button" class="btn" data-detail="task">Сменить задачу</button>
       <button type="button" class="btn" data-detail="world">В мир</button>
+      <button type="button" class="btn" data-detail="logs">Все логи</button>
       <button type="button" class="btn" data-detail="more">Ещё</button>
     </div>
     <h3>Последние события</h3>
@@ -693,9 +699,94 @@ function showBotDetails(bot) {
     button.onclick = () => {
       closeSheet();
       const current = S.bots.find(item => item.id === bot.id);
-      if (current) onBotAction(current, button.dataset.detail);
+      if (!current) return;
+      if (button.dataset.detail === 'logs') showAccountLogs(current);
+      else onBotAction(current, button.dataset.detail);
     };
   }
+}
+
+function showAccountLogs(bot) {
+  const sheet = openSheet('Логи · ' + (bot.nickname || '#' + bot.id), `
+    <p class="muted">${esc(bot.server || 'Сервер не задан')} · #${esc(bot.id)}</p>
+    <div class="journal-tools">
+      <label class="search-wrap"><span class="search-mark" aria-hidden="true"></span><input type="search" data-log-query aria-label="Поиск по логам" placeholder="Поиск по логам" autocomplete="off"></label>
+      <button type="button" class="btn" data-log-refresh>Обновить</button>
+    </div>
+    <label class="journal-auto"><input type="checkbox" data-log-auto checked> Обновлять автоматически</label>
+    <p class="muted journal-status" data-log-status role="status">Загружаю журнал…</p>
+    <ol class="detail-log account-journal" data-log-list tabindex="0" aria-label="Журнал аккаунта" hidden></ol>
+    <p class="muted" data-log-empty hidden></p>
+  `);
+  const search = $('[data-log-query]', sheet);
+  const refreshButton = $('[data-log-refresh]', sheet);
+  const auto = $('[data-log-auto]', sheet);
+  const info = $('[data-log-status]', sheet);
+  const list = $('[data-log-list]', sheet);
+  const empty = $('[data-log-empty]', sheet);
+  const controller = new AbortController();
+  const project = currentProject();
+  let entries = [];
+  let updatedAt = '';
+  let pending = false;
+  let errorMessage = '';
+  let rendered = '';
+
+  function render() {
+    const query = search.value.trim().toLocaleLowerCase('ru');
+    const matches = entries.filter(line => line.toLocaleLowerCase('ru').includes(query));
+    const signature = JSON.stringify(matches);
+    if (rendered !== signature) {
+      const follow = list.hidden || list.scrollHeight - list.scrollTop - list.clientHeight < 28;
+      const rows = matches.map(line => {
+        const row = document.createElement('li');
+        row.textContent = line;
+        return row;
+      });
+      list.replaceChildren(...rows);
+      list.hidden = !matches.length;
+      if (follow) list.scrollTop = list.scrollHeight;
+      rendered = signature;
+    }
+    empty.hidden = matches.length > 0 || !updatedAt;
+    empty.textContent = query ? 'По этому запросу ничего нет.' : 'Записи появятся после работы аккаунта.';
+    info.classList.toggle('gate-err', !!errorMessage);
+    info.textContent = errorMessage || (updatedAt ? `${matches.length} из ${entries.length} строк · ${updatedAt}` : 'Загружаю журнал…');
+  }
+
+  async function load() {
+    if (pending || controller.signal.aborted) return;
+    pending = true;
+    refreshButton.disabled = true;
+    try {
+      const response = await api('account_logs', {
+        id: bot.id, project, nickname: bot.nickname, limit: 200,
+      }, controller.signal);
+      if (controller.signal.aborted) return;
+      entries = (response.result?.lines || []).map(String);
+      updatedAt = new Date().toLocaleTimeString('ru-RU');
+      errorMessage = '';
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      errorMessage = error.message;
+    } finally {
+      pending = false;
+      if (!controller.signal.aborted) {
+        refreshButton.disabled = false;
+        render();
+      }
+    }
+  }
+
+  search.addEventListener('input', render);
+  refreshButton.addEventListener('click', load);
+  auto.addEventListener('change', () => { if (auto.checked) load(); });
+  const timer = setInterval(() => { if (auto.checked && !document.hidden) load(); }, 5000);
+  cleanupSheet = () => {
+    clearInterval(timer);
+    controller.abort();
+  };
+  load();
 }
 
 /* Действия над аккаунтами */

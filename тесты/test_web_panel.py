@@ -13,7 +13,7 @@ import time
 import unittest
 from unittest import mock
 
-from logic import web_bridge
+from logic import account_log, web_bridge
 from web import server as web_server
 from web.auth import Auth, generate_password
 
@@ -462,6 +462,44 @@ class ServerTests(TempDirMixin, unittest.TestCase):
         status, payload, _ = self._request("/api/state")
         self.assertEqual(status, 401)
         self.assertIn("вход", payload["error"])
+
+    def test_account_journal_requires_login_and_matching_identity(self):
+        account = self.manager.bots[1]
+        with mock.patch.dict(os.environ, {"RAKCRMP_DATA_DIR": self.tmp}):
+            account.account_log_file = account_log.log_path("", "TVER", "Alpha")
+            other = account_log.log_path("", "TVER", "Beta")
+        account_log.append(account.account_log_file, "Подключение запущено")
+        account_log.append(account.account_log_file, "Авторизация прошла")
+        account_log.append(other, "Событие другого аккаунта")
+        args = {"id": 1, "project": "", "nickname": "Alpha", "limit": 1}
+        status, _, _ = self._request("/api/account_logs", "POST", args)
+        self.assertEqual(status, 401)
+        token = self.auth.start_session()
+        status, payload, _ = self._request("/api/account_logs", "POST", args, session_token=token)
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(len(payload["result"]["lines"]), 1)
+        self.assertTrue(payload["result"]["lines"][0].endswith("Авторизация прошла"))
+        for stale in ({"project": "arz"}, {"nickname": "Beta"}):
+            status, payload, _ = self._request("/api/account_logs", "POST", args | stale,
+                                               session_token=token)
+            self.assertEqual(status, 502)
+            self.assertIn("изменился", payload["error"])
+
+    def test_account_journal_rotates_by_account_and_redacts_values(self):
+        with mock.patch.dict(os.environ, {"RAKCRMP_DATA_DIR": self.tmp}):
+            path = account_log.log_path("br", "TVER", "Alpha")
+            other_project = account_log.log_path("arz", "TVER", "Alpha")
+        game_password = "dummy-game-pass"
+        message = account_log.redact(f"Вход {game_password}; токен=placeholder https://example.test/secret", game_password)
+        self.assertNotIn(game_password, message)
+        self.assertNotIn("placeholder", message)
+        self.assertNotIn("/secret", message)
+        with mock.patch.object(account_log, "MAX_FILE_BYTES", 74):
+            for name in "ABCDE":
+                account_log.append(path, name * 24)
+            lines = account_log.read(path, 200)
+        self.assertEqual([line[-24:] for line in lines], [name * 24 for name in "CDE"])
+        self.assertFalse(other_project.exists())
 
     def test_wrong_password_rejected(self):
         status, payload, _ = self._request(

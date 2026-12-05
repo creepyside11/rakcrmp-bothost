@@ -59,6 +59,7 @@ from logic.baninfo import is_ip_block
 from logic.registration import RegistrationConfig
 from logic.json_ui import JsonUIConfig
 from logic.events import emitter
+from logic import account_log
 from logic.bot_tasks import (LevelGrinderTask, LevelRunnerTask, QuestMasterTask,
                              MinerTask, FactoryTask, BusDriverTask)
 from tg_controller import TelegramBotController
@@ -548,6 +549,11 @@ class BotInstance:
             self.harvester.start(self)
 
         self.logs = deque(maxlen=MAX_LOG_HISTORY)
+        self.account_tail = deque(maxlen=MAX_LOG_HISTORY)
+        self.account_log_file = None
+        if os.environ.get("RAKCRMP_BOTHOST") == "1":
+            project = getattr(getattr(manager, "project", None), "key", "")
+            self.account_log_file = account_log.log_path(project, self.server_name, nickname)
         # Отдельный хвост не вытесняется шумными игровыми событиями.
         self.lua_logs = deque(maxlen=200)
         self.status = "ЗАБАНЕН" if self.is_banned else "Остановлен"
@@ -665,7 +671,16 @@ class BotInstance:
         t_str = time.strftime("[%H:%M:%S]")
         formatted = f"{t_str} [{self.nickname}] {text}"
         self.logs.append(formatted)
+        self.record_account_log(formatted)
         return formatted
+
+    def record_account_log(self, line: str) -> None:
+        clean = account_log.redact(line, self.password)
+        if not clean:
+            return
+        self.account_tail.append(clean)
+        if self.account_log_file is not None:
+            account_log.append(self.account_log_file, clean)
 
     def note_server_text(self, kind: str, text: str) -> None:
         """Запомнить последнее, что написал сервер (чат или диалог).
@@ -1883,17 +1898,13 @@ class BotManager:
                 if cur:
                     cur.logs.append(raw_message)
 
-            if not self.stream_active_logs:
-                return False
+            cur = self.bots.get(self.active_bot_id)
+            show = bool(self.stream_active_logs and cur and cur.nickname and cur.nickname in raw_message)
 
-            if self.active_bot_id is not None:
-                cur = self.bots.get(self.active_bot_id)
-                if cur and cur.nickname and cur.nickname in raw_message:
-                    return True
-                # Если лог не привязан к активному боту, не выводим в общую консоль!
-                return False
-            # Если активный бот не выбран, подавляем шум подключения/киков
-            return False
+        # Only structured account tags are reliable enough for the web journal.
+        if bot is not None:
+            bot.record_account_log(raw_message)
+        return show
 
     def _find_bot_by_session_or_api(self, bot_obj):
         """O(1) поиск бота по объекту сессии/API.

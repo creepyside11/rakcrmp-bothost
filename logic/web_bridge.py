@@ -236,6 +236,20 @@ class WebBridge:
     def _cmd_list(self, args):
         return {"bots": self._bots_payload(), "project": self._project_payload()}
 
+    def _cmd_account_logs(self, args):
+        from logic import account_log
+
+        bot = self._manual_bot(args)
+        project = getattr(getattr(self.manager, "project", None), "key", "")
+        if args.get("project") != project or args.get("nickname") != bot.nickname:
+            raise ValueError("Аккаунт или проект изменился. Откройте логи заново.")
+        limit = max(1, min(account_log.MAX_LINES, int(args.get("limit", account_log.MAX_LINES))))
+        path = getattr(bot, "account_log_file", None)
+        lines = account_log.read(path, limit) if path is not None else []
+        if not lines:
+            lines = list(getattr(bot, "account_tail", ()))[-limit:]
+        return {"lines": lines}
+
     def _project_payload(self) -> dict:
         """Активный проект для панели: имя, ключ, файл реестра."""
         project = getattr(self.manager, "project", None)
@@ -719,7 +733,7 @@ class WebBridge:
                 "proxy": getattr(bot, "proxy", "") or "",
                 "position": list(pos) if pos else None,
                 "lvl": lvl,
-                "logs": list(getattr(bot, "logs", []) or [])[-8:],
+                "logs": list(getattr(bot, "account_tail", ()))[-8:],
             })
         bots.sort(key=lambda b: b["id"])
         return bots
