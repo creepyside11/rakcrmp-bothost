@@ -1,218 +1,203 @@
 <!doctype html>
 <html lang="ru">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<meta name="theme-color" content="#0a0b0d">
-<meta name="color-scheme" content="dark">
-<title>RakCRMP</title>
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
-<link rel="stylesheet" href="/style.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101311">
+  <meta name="color-scheme" content="dark">
+  <title>RakCRMP</title>
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css?v=neonav-2">
+  <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
+  <script src="/app.js?v=neonav-2" defer></script>
 </head>
 <body>
-
-<div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>
-
-<!-- ЭКРАН ВХОДА -->
-<div id="gate" class="gate">
-  <div class="gate-card glass">
-    <div class="mark">
-      <svg viewBox="0 0 32 32" aria-hidden="true">
-        <path d="M6 22V10l10 8 10-8v12" fill="none" stroke="currentColor" stroke-width="2.2"
-              stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>
-    </div>
-    <h1>RakCRMP</h1>
-    <p class="gate-sub" id="gate-sub">Проверяю вход…</p>
-
-    <form id="login-form" class="gate-form" hidden>
-      <label class="fld">
-        <span>Ключ доступа</span>
-        <input id="in-key" type="text" autocomplete="off" spellcheck="false"
-               autocapitalize="characters" placeholder="RAK-XXXX-XXXX-XXXX-XXXX" required>
-      </label>
-      <button class="btn btn-solid" type="submit" id="in-submit">Войти</button>
-    </form>
-
-    <div class="gate-err" id="gate-err"></div>
-  </div>
-</div>
-
-<!-- ПРИЛОЖЕНИЕ -->
-<div id="app" class="app" hidden>
-  <header class="bar glass">
-    <div class="bar-l">
-      <b>RakCRMP</b>
-      <span class="live" id="live"><i></i><em>связь</em></span>
-    </div>
-    <div class="bar-r">
-      <a href="/manual.html" style="color:inherit;text-decoration:none;font-size:12px">Ручное управление ↗</a>
-      <span class="who" id="who"></span>
-      <button class="icon" id="btn-refresh" title="Обновить">↻</button>
-    </div>
-  </header>
-
-  <main id="views">
-
-    <!-- АККАУНТЫ -->
-    <section class="view" data-view="accounts">
-      <div class="stat-row" id="stat-row"></div>
-
-      <div class="toolbar">
-        <input class="search" id="q" type="search" placeholder="Ник или сервер" autocomplete="off">
-        <button class="chip-btn" id="btn-select" title="Выделить">Выбрать</button>
+  <div id="gate" class="gate">
+    <article class="gate-card">
+      <div class="gate-art" aria-hidden="true"></div>
+      <div class="gate-content">
+        <span class="brand-mark" aria-hidden="true">R</span>
+        <h1>RakCRMP</h1>
+        <p id="gate-sub" class="gate-sub" role="status">Проверяю вход…</p>
+        <button id="gate-telegram" type="button" class="btn btn-solid btn-block" hidden>Войти через Telegram</button>
+        <form id="login-form" class="form" hidden>
+          <label class="fld"><span>Логин панели</span><input id="in-login" autocomplete="username" required></label>
+          <label class="fld"><span>Пароль панели</span><input id="in-pass" type="password" autocomplete="current-password" required></label>
+          <button type="submit" class="btn btn-solid btn-block">Войти</button>
+        </form>
+        <form id="key-form" class="form" hidden>
+          <label class="fld"><span>Ключ доступа</span><input id="in-key" autocomplete="off" spellcheck="false" required></label>
+          <button type="submit" class="btn btn-solid btn-block">Войти по ключу</button>
+        </form>
+        <p class="gate-err" id="gate-err" role="alert" hidden></p>
       </div>
-      <div class="chips" id="filters">
-        <button class="chip on" data-filter="all">Все</button>
-        <button class="chip" data-filter="online">В игре</button>
-        <button class="chip" data-filter="offline">Офлайн</button>
-        <button class="chip" data-filter="banned">Бан</button>
-      </div>
-
-      <div id="bots" class="list"></div>
-      <div class="empty" id="bots-empty" hidden>Пусто. Создай аккаунт на вкладке «Создать».</div>
-    </section>
-
-    <!-- ПРОКСИ -->
-    <section class="view" data-view="proxy" hidden>
-      <div class="stat-row" id="vpn-stats"></div>
-
-      <div class="toolbar">
-        <input class="search" id="vpn-q" type="search" placeholder="Имя, адрес, протокол" autocomplete="off">
-        <button class="chip-btn" id="vpn-refresh">Проверить</button>
-      </div>
-      <div class="chips">
-        <button class="chip on" id="vpn-usable">Только рабочие</button>
-        <button class="chip" id="vpn-sub">Подписка</button>
-      </div>
-
-      <div id="nodes" class="list"></div>
-      <div class="pager" id="vpn-pager"></div>
-    </section>
-
-    <!-- СОЗДАТЬ -->
-    <section class="view" data-view="create" hidden>
-      <form class="glass card form" id="create-form">
-        <h2>Новый аккаунт</h2>
-        <label class="fld"><span>Сервер</span>
-          <select id="c-server" required></select>
-        </label>
-        <label class="fld"><span>Ник — пусто, сгенерирую</span>
-          <input id="c-nick" type="text" maxlength="20" spellcheck="false" autocapitalize="off">
-        </label>
-        <div class="two">
-          <label class="fld"><span>Сколько</span>
-            <input id="c-count" type="number" min="1" max="50" value="1">
-          </label>
-          <label class="fld"><span>Задача</span>
-            <select id="c-task"></select>
-          </label>
-        </div>
-        <label class="fld"><span>Пароль — пусто, базовый</span>
-          <input id="c-pass" type="text" spellcheck="false" autocapitalize="off">
-        </label>
-        <label class="fld"><span>Прокси</span>
-          <select id="c-proxy"></select>
-        </label>
-        <button class="btn btn-solid" type="submit" id="c-go">Создать</button>
-      </form>
-    </section>
-
-    <!-- ЕЩЁ -->
-    <section class="view" data-view="more" hidden>
-      <div class="glass card">
-        <h2>Проект</h2>
-        <label class="fld"><span>Игровой проект</span>
-          <select id="p-project"></select>
-        </label>
-        <p class="hint">
-          Переключение сохраняет реестр текущего проекта, останавливает его ботов
-          и поднимает аккаунты выбранного. Аккаунты не удаляются: у каждого
-          проекта свой файл.
-        </p>
-        <button class="btn btn-solid" id="p-go">Переключить</button>
-      </div>
-
-      <form class="glass card form" id="settings-form">
-        <h2>Настройки</h2>
-        <label class="fld"><span>Базовый пароль новых</span>
-          <input id="s-pass" type="text" spellcheck="false" autocapitalize="off">
-        </label>
-        <label class="fld"><span>Задача по умолчанию</span>
-          <select id="s-task"></select>
-        </label>
-        <button class="btn btn-solid" type="submit">Сохранить</button>
-      </form>
-
-      <div class="glass card">
-        <h2>Массовые действия</h2>
-        <p class="hint">Работает по выделенным аккаунтам на вкладке «Аккаунты».</p>
-        <div class="btn-row">
-          <button class="btn" data-bulk="start_many">Запустить</button>
-          <button class="btn" data-bulk="stop_many">Остановить</button>
-          <button class="btn" data-bulk="stats">Статистика</button>
-          <button class="btn" data-bulk="real_world">В мир</button>
-        </div>
-        <div class="btn-row">
-          <input class="search" id="goal-level" type="number" min="0" max="200" placeholder="цель, 0 — снять">
-          <button class="btn" data-bulk="goal_many">Цель</button>
-        </div>
-        <div class="btn-row">
-          <button class="btn btn-danger" data-bulk="delete_many">Удалить выделенных</button>
-        </div>
-      </div>
-
-      <div class="glass card">
-        <h2>Аккаунт</h2>
-        <div class="kv"><span>Вход</span><b id="m-tg">по ключу</b></div>
-        <div class="kv"><span>Проект</span><b id="m-project">—</b></div>
-        <div class="kv"><span>Серверов</span><b id="m-servers">—</b></div>
-        <button class="btn btn-danger btn-block" id="btn-logout">Выйти</button>
-      </div>
-    </section>
-
-  </main>
-
-  <!-- ПАНЕЛЬ ВЫДЕЛЕНИЯ -->
-  <div class="bulkbar glass" id="bulkbar" hidden>
-    <span id="bulk-count">0</span>
-    <div class="btn-row tight">
-      <button class="btn btn-sm" data-bulk="start_many">▶</button>
-      <button class="btn btn-sm" data-bulk="stop_many">■</button>
-      <button class="btn btn-sm" data-bulk="real_world">◎</button>
-      <button class="btn btn-sm" data-bulk="stats">↻</button>
-      <button class="btn btn-sm btn-danger" data-bulk="delete_many">✕</button>
-    </div>
-    <button class="icon" id="bulk-x">✕</button>
+    </article>
   </div>
 
-  <!-- НИЖНИЙ ДОК -->
-  <nav class="dock glass" id="dock">
-    <button class="dock-btn on" data-view="accounts">
-      <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10" stroke="currentColor" stroke-width="1.9" fill="none" stroke-linecap="round"/></svg>
-      <span>Боты</span>
-    </button>
-    <button class="dock-btn" data-view="proxy">
-      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" stroke="currentColor" stroke-width="1.9" fill="none"/><path d="M4 12h16M12 4c2.5 2.5 2.5 13 0 16M12 4c-2.5 2.5-2.5 13 0 16" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
-      <span>Прокси</span>
-    </button>
-    <button class="dock-btn" data-view="create">
-      <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg>
-      <span>Создать</span>
-    </button>
-    <button class="dock-btn" data-view="more">
-      <svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="18" cy="12" r="1.8" fill="currentColor"/></svg>
-      <span>Ещё</span>
-    </button>
-  </nav>
-</div>
+  <div id="app" class="app" hidden>
+    <aside class="rail">
+      <button class="brand" type="button" data-open-view="accounts" aria-label="RakCRMP — аккаунты">
+        <span class="brand-mark" aria-hidden="true">R</span>
+        <span><strong>RakCRMP</strong><small>Панель управления</small></span>
+      </button>
+      <nav class="rail-nav" aria-label="Разделы">
+        <button class="dock-btn on" data-view="accounts" aria-current="page"><span class="nav-glyph glyph-fleet" aria-hidden="true"></span>Аккаунты</button>
+        <button class="dock-btn" data-view="proxy"><span class="nav-glyph glyph-network" aria-hidden="true"></span>Прокси</button>
+        <button class="dock-btn" data-view="create"><span class="nav-glyph glyph-add" aria-hidden="true"></span>Добавить</button>
+        <button class="dock-btn" data-view="more"><span class="nav-glyph glyph-settings" aria-hidden="true"></span>Настройки</button>
+      </nav>
+      <a class="rail-link" href="/manual.html"><span class="nav-glyph glyph-console" aria-hidden="true"></span>Ручное управление <span aria-hidden="true">↗</span></a>
+    </aside>
 
-<!-- МОДАЛКА -->
-<div class="sheet-wrap" id="sheet-wrap" hidden>
-  <div class="sheet glass" id="sheet"></div>
-</div>
+    <header class="bar">
+      <button type="button" class="mobile-brand" data-open-view="accounts"><span class="brand-mark" aria-hidden="true">R</span><strong>RakCRMP</strong></button>
+      <span class="bar-section" id="bar-section">Аккаунты</span>
+      <div class="bar-r">
+        <span class="live" id="live"><i></i><em>Проверка связи</em></span>
+        <span class="who" id="who"></span>
+        <button type="button" class="icon" id="btn-refresh" title="Обновить данные" aria-label="Обновить данные">↻</button>
+      </div>
+    </header>
 
-<div class="toasts" id="toasts"></div>
-<script src="/app.js"></script>
+    <main id="views">
+      <section class="view" data-view="accounts" aria-labelledby="accounts-title">
+        <div class="hero hero-ridge">
+          <div class="hero-content">
+            <span class="project-label" id="hero-project">Игровой проект</span>
+            <h1 id="accounts-title">Парк ботов</h1>
+            <p>Состояние аккаунтов и управление сессиями.</p>
+            <button type="button" class="btn btn-solid" data-open-view="create"><span aria-hidden="true">＋</span> Добавить аккаунт</button>
+          </div>
+          <div class="hero-update"><span>Обновление</span><time id="last-update">—</time></div>
+        </div>
+
+        <div class="stat-row" id="stat-row" aria-label="Сводка по аккаунтам"></div>
+
+        <div class="section-top">
+          <div><h2>Аккаунты</h2><p id="bots-count" class="muted" aria-live="polite"></p></div>
+          <button type="button" class="btn" id="btn-select" aria-pressed="false">Выбрать</button>
+        </div>
+        <div class="list-tools">
+          <label class="search-wrap"><span class="search-mark" aria-hidden="true"></span><input id="q" type="search" aria-label="Поиск аккаунтов" placeholder="Поиск по нику, серверу и задаче" autocomplete="off"></label>
+          <select id="server-filter" aria-label="Фильтр по серверу"><option value="">Все серверы</option></select>
+          <select id="sort-bots" aria-label="Сортировка аккаунтов">
+            <option value="status">По статусу</option><option value="name">По нику</option>
+            <option value="level">По уровню</option><option value="balance">По балансу</option>
+            <option value="id">По ID</option>
+          </select>
+        </div>
+        <div class="filter-row">
+          <div class="chips" id="filters" aria-label="Статус аккаунтов">
+            <button type="button" class="chip on" data-filter="all" aria-pressed="true">Все</button>
+            <button type="button" class="chip" data-filter="online" aria-pressed="false">В игре</button>
+            <button type="button" class="chip" data-filter="connecting" aria-pressed="false">Подключаются</button>
+            <button type="button" class="chip" data-filter="offline" aria-pressed="false">Остановлены</button>
+            <button type="button" class="chip" data-filter="issues" aria-pressed="false">Ошибки и баны</button>
+          </div>
+          <button type="button" class="chip pin-filter" id="only-favorites" aria-pressed="false">☆ Избранное</button>
+        </div>
+        <div id="selection-tools" class="selection-tools" hidden>
+          <button type="button" class="btn btn-sm" id="pick-visible">Выбрать найденные</button>
+          <button type="button" class="btn btn-sm" id="pick-clear">Снять выбор</button>
+        </div>
+        <div id="bots" class="list bot-grid"></div>
+        <div class="empty" id="bots-empty" hidden>
+          <h3 id="bots-empty-title"></h3>
+          <p id="bots-empty-text"></p>
+          <button type="button" id="bots-empty-action" class="btn"></button>
+        </div>
+      </section>
+
+      <section class="view" data-view="proxy" aria-labelledby="proxy-title" hidden>
+        <div class="hero hero-forest hero-compact">
+          <div class="hero-content">
+            <h1 id="proxy-title">Прокси и VPN</h1>
+            <p>Подписки, адреса и состояние узлов.</p>
+            <button type="button" class="btn btn-solid" id="vpn-sub">Добавить подписку</button>
+          </div>
+        </div>
+        <div class="stat-row stat-row-three" id="vpn-stats"></div>
+        <div class="section-top"><div><h2>Узлы</h2><p id="vpn-results" class="muted" aria-live="polite"></p></div>
+          <button type="button" class="btn" id="vpn-refresh">Проверить узлы</button></div>
+        <div class="list-tools proxy-tools">
+          <label class="search-wrap"><span class="search-mark" aria-hidden="true"></span><input id="vpn-q" type="search" aria-label="Поиск узлов" placeholder="Имя, адрес или протокол" autocomplete="off"></label>
+          <button type="button" class="chip" id="vpn-usable" aria-pressed="false">Только рабочие</button>
+        </div>
+        <div id="nodes" class="list"></div>
+        <div class="pager" id="vpn-pager"></div>
+      </section>
+
+      <section class="view" data-view="create" aria-labelledby="create-title" hidden>
+        <div class="hero hero-ice hero-compact">
+          <div class="hero-content">
+            <h1 id="create-title">Новые аккаунты</h1>
+            <p>Выбери сервер, задачу и способ подключения.</p>
+          </div>
+        </div>
+        <form class="card form edit-form" id="create-form">
+          <div class="two">
+            <label class="fld"><span>Сервер</span><select id="c-server" required></select></label>
+            <label class="fld"><span>Задача</span><select id="c-task"></select></label>
+          </div>
+          <div class="two">
+            <label class="fld"><span>Ник <small>необязательно</small></span><input id="c-nick" maxlength="20" placeholder="Сгенерировать автоматически" spellcheck="false" autocapitalize="off"></label>
+            <label class="fld"><span>Количество</span><input id="c-count" type="number" min="1" max="50" value="1" required></label>
+          </div>
+          <label class="fld"><span>Пароль аккаунта <small>необязательно</small></span><input id="c-pass" type="password" autocomplete="new-password" placeholder="Использовать базовый пароль"></label>
+          <label class="fld"><span>Подключение</span><select id="c-proxy"></select></label>
+          <p class="hint" id="create-hint">Для одного аккаунта можно указать собственный ник.</p>
+          <button class="btn btn-solid" type="submit" id="c-go">Создать аккаунт</button>
+        </form>
+      </section>
+
+      <section class="view" data-view="more" aria-labelledby="settings-title" hidden>
+        <div class="hero hero-ice hero-compact">
+          <div class="hero-content"><h1 id="settings-title">Настройки</h1><p>Проект, параметры аккаунтов и доступ.</p></div>
+        </div>
+        <div class="settings-grid">
+          <div class="card form">
+            <h2>Игровой проект</h2>
+            <label class="fld"><span>Активный проект</span><select id="p-project"></select></label>
+            <p class="hint">При переключении текущие боты остановятся. Списки аккаунтов хранятся отдельно для каждого проекта.</p>
+            <button type="button" class="btn" id="p-go">Переключить проект</button>
+          </div>
+          <form class="card form" id="settings-form">
+            <h2>Новые аккаунты</h2>
+            <label class="fld"><span>Базовый пароль</span><input id="s-pass" type="password" autocomplete="new-password"></label>
+            <label class="fld"><span>Задача по умолчанию</span><select id="s-task"></select></label>
+            <button class="btn btn-solid" type="submit">Сохранить</button>
+          </form>
+          <div class="card form">
+            <h2>Доступ</h2>
+            <div class="kv"><span>Сеанс</span><b id="m-tg">—</b></div>
+            <div class="kv"><span>Проект</span><b id="m-project">—</b></div>
+            <div class="kv"><span>Серверов в списке</span><b id="m-servers">—</b></div>
+            <a class="btn" href="/manual.html">Ручное управление <span aria-hidden="true">↗</span></a>
+            <button type="button" class="btn btn-danger" id="btn-logout">Выйти из панели</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <div class="bulkbar" id="bulkbar" hidden>
+      <strong id="bulk-count" aria-live="polite">0</strong>
+      <div class="bulk-actions">
+        <button type="button" class="btn btn-sm btn-solid" data-bulk="start_many">Запустить</button>
+        <button type="button" class="btn btn-sm" data-bulk="stop_many">Остановить</button>
+        <button type="button" class="btn btn-sm" id="bulk-menu">Ещё</button>
+      </div>
+      <button type="button" class="icon" id="bulk-x" aria-label="Завершить выбор" title="Завершить выбор">×</button>
+    </div>
+
+    <nav class="dock" aria-label="Разделы">
+      <button class="dock-btn on" data-view="accounts" aria-current="page"><span class="nav-glyph glyph-fleet" aria-hidden="true"></span>Аккаунты</button>
+      <button class="dock-btn" data-view="proxy"><span class="nav-glyph glyph-network" aria-hidden="true"></span>Прокси</button>
+      <button class="dock-btn" data-view="create"><span class="nav-glyph glyph-add" aria-hidden="true"></span>Добавить</button>
+      <button class="dock-btn" data-view="more"><span class="nav-glyph glyph-settings" aria-hidden="true"></span>Настройки</button>
+    </nav>
+  </div>
+
+  <dialog class="sheet-wrap" id="sheet-wrap" aria-labelledby="sheet-title"><div class="sheet" id="sheet"></div></dialog>
+  <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
 </body>
 </html>

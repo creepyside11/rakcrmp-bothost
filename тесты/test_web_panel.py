@@ -403,7 +403,7 @@ class ServerTests(TempDirMixin, unittest.TestCase):
         self.server.server_close()
         super().tearDown()
 
-    def _request(self, path, method="GET", body=None, cookie=None):
+    def _request(self, path, method="GET", body=None, cookie=None, session_token=None):
         import urllib.error
         import urllib.request
         url = f"http://127.0.0.1:{self.port}{path}"
@@ -413,6 +413,8 @@ class ServerTests(TempDirMixin, unittest.TestCase):
             req.add_header("Content-Type", "application/json")
         if cookie:
             req.add_header("Cookie", cookie)
+        if session_token:
+            req.add_header("X-Rak-Token", session_token)
         try:
             with urllib.request.urlopen(req, timeout=10) as res:
                 raw = res.read() or b"{}"
@@ -436,6 +438,25 @@ class ServerTests(TempDirMixin, unittest.TestCase):
         body = payload.get("_raw", "")
         self.assertIn("RakCRMP", body, "index.html не отдался")
         self.assertIn("/app.js", body)
+
+    def test_bothost_advertises_only_enabled_sign_in_methods(self):
+        self.server.app = web_server.App(self.auth, hosted=True, password_login=False)
+        status, payload, _ = self._request("/api/session")
+        self.assertEqual(status, 200)
+        self.assertFalse(payload["authed"])
+        self.assertFalse(payload["password_login"])
+        self.assertFalse(payload["key_login"])
+        self.assertIsNone(payload["login"])
+
+    def test_logout_revokes_header_session(self):
+        token = self.auth.start_session()
+        status, payload, _ = self._request("/api/session", session_token=token)
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["authed"])
+        status, _, _ = self._request("/api/logout", "POST", {}, session_token=token)
+        self.assertEqual(status, 200)
+        _, payload, _ = self._request("/api/session", session_token=token)
+        self.assertFalse(payload["authed"])
 
     def test_api_requires_login(self):
         status, payload, _ = self._request("/api/state")

@@ -1,236 +1,271 @@
-/* RakCRMP Mini App.
-   Вход — подписанный initData от Telegram. Пароль остаётся запасным
-   входом для обычного браузера: панель открывают и с компьютера. */
-
-const $  = (s, r = document) => r.querySelector(s);
-const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-
-const TG = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
-
+const $ = (selector, root = document) => root.querySelector(selector);
+const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+const TG = window.Telegram?.WebApp;
+const VIEW_NAMES = { accounts: 'Аккаунты', proxy: 'Прокси', create: 'Добавить', more: 'Настройки' };
+const TASK_NAMES = {
+  lvl: 'Прокачка', quest: 'Квесты', mine: 'Шахта', factory: 'Завод',
+  bus: 'Автобус', farm: 'Ферма', stop: 'Без задачи',
+};
+const STATUS_LABELS = {
+  game: 'В игре', connecting: 'Подключение', offline: 'Остановлен',
+  banned: 'Бан', error: 'Ошибка',
+};
 const S = {
-  token: null,
-  user: null,
-  config: null,
-  bots: [],
+  token: null, user: null, authMethod: '', config: null, project: null,
+  view: 'accounts', bots: [], stateReady: false, stateAt: null, refreshRequest: null,
   vpn: { nodes: [], summary: {}, saved: [] },
-  // Список узлов живёт отдельно от общего опроса: опрос каждые 4 секунды
-  // приносит первую страницу, и раньше он стирал ту, на которую перелистнул.
   vpnList: { nodes: [], page: 1, pages: 1, total: 0 },
-  vpnLoaded: false,
-  filter: 'all',
-  query: '',
-  selectMode: false,
-  picked: new Set(),
-  vpnQuery: '',
-  vpnUsable: false,
-  vpnPage: 1,
-  timer: null,
+  vpnLoaded: false, vpnQuery: '', vpnUsable: false, vpnPage: 1, vpnRequest: 0, vpnLoading: false,
+  filter: 'all', serverFilter: '', sort: 'status', query: '',
+  onlyFavorites: false, selectMode: false, picked: new Set(), pendingBots: new Set(),
+  switchPending: false, bulkPending: false, timer: null,
 };
 
-/* ---------- сеть ---------- */
-
-async function api(path, body) {
-  const headers = { 'Content-Type': 'application/json' };
-  if (S.token) headers['X-Rak-Token'] = S.token;
-  let res;
-  try {
-    res = await fetch('/api/' + path, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body || {}),
-      credentials: 'same-origin',
-    });
-  } catch (e) {
-    throw new Error('сеть недоступна');
-  }
-  let data = {};
-  try { data = await res.json(); } catch (e) { data = {}; }
-  if (!res.ok) throw new Error(data.error || ('ошибка ' + res.status));
-  return data;
-}
-
-async function getJSON(path) {
+async function request(path, body) {
   const headers = {};
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (S.token) headers['X-Rak-Token'] = S.token;
-  const res = await fetch(path, { headers, credentials: 'same-origin' });
-  let data = {};
-  try { data = await res.json(); } catch (e) { data = {}; }
-  if (!res.ok) throw new Error(data.error || ('ошибка ' + res.status));
+  let response;
+  try {
+    response = await fetch(path, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers, credentials: 'same-origin',
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new Error('Сеть недоступна');
+  }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = new Error(data.error || `Ошибка ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
   return data;
 }
 
-/* ---------- тосты ---------- */
+const api = (path, body = {}) => request('/api/' + path, body);
+const getJSON = (path) => request(path);
+
+function esc(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (char) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]
+  ));
+}
 
 function toast(text, kind = '') {
   const el = document.createElement('div');
   el.className = 'toast ' + kind;
   el.textContent = text;
   $('#toasts').appendChild(el);
-  setTimeout(() => {
-    el.style.transition = 'opacity .25s, transform .25s';
-    el.style.opacity = '0';
-    el.style.transform = 'translateY(-8px)';
-    setTimeout(() => el.remove(), 260);
-  }, 2600);
+  setTimeout(() => el.remove(), 4000);
 }
 
-const fail = (e) => toast(e && e.message ? e.message : 'не вышло', 'bad');
-const good = (t) => toast(t, 'ok');
+const fail = (error) => toast(error?.message || 'Действие не выполнено', 'bad');
+const good = (text) => toast(text, 'ok');
 
-/* ---------- модалка ---------- */
+let settleSheet = null;
 
-function closeSheet() {
-  $('#sheet-wrap').hidden = true;
-  $('#sheet').innerHTML = '';
+function closeSheet(value = null) {
+  const dialog = $('#sheet-wrap');
+  const resolve = settleSheet;
+  settleSheet = null;
+  if (dialog.open) dialog.close();
+  $('#sheet').replaceChildren();
+  resolve?.(value);
 }
 
-function openSheet(html) {
+function openSheet(title, html = '', resolve = null) {
+  closeSheet();
   const sheet = $('#sheet');
-  sheet.innerHTML = html;
-  $('#sheet-wrap').hidden = false;
+  sheet.innerHTML = `<div class="sheet-head"><h3 id="sheet-title">${esc(title)}</h3>
+    <button type="button" class="icon" aria-label="Закрыть окно" data-close>×</button></div>${html}`;
+  $('[data-close]', sheet).onclick = () => closeSheet();
+  settleSheet = resolve;
+  $('#sheet-wrap').showModal();
   return sheet;
 }
 
 function choose(title, options) {
   return new Promise((resolve) => {
-    const sheet = openSheet(`<h3>${esc(title)}</h3>`);
-    options.forEach((opt) => {
-      const el = document.createElement('div');
-      el.className = 'opt';
-      el.innerHTML = `${esc(opt.label)}${opt.note ? `<small>${esc(opt.note)}</small>` : ''}`;
-      el.onclick = () => { closeSheet(); resolve(opt.value); };
-      sheet.appendChild(el);
-    });
-    const cancel = document.createElement('div');
-    cancel.className = 'opt';
-    cancel.style.textAlign = 'center';
-    cancel.style.color = 'var(--ink-mute)';
+    const sheet = openSheet(title, '', resolve);
+    for (const option of options) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'opt';
+      button.innerHTML = `${esc(option.label)}${option.note ? `<small>${esc(option.note)}</small>` : ''}`;
+      button.onclick = () => closeSheet(option.value);
+      sheet.appendChild(button);
+    }
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'btn';
     cancel.textContent = 'Отмена';
-    cancel.onclick = () => { closeSheet(); resolve(null); };
+    cancel.onclick = () => closeSheet();
     sheet.appendChild(cancel);
   });
 }
 
 function askForm(title, fields) {
   return new Promise((resolve) => {
-    const sheet = openSheet(`<h3>${esc(title)}</h3><div class="form" id="ask-form"></div>`);
+    const sheet = openSheet(title, '<form class="form" id="ask-form"></form>', resolve);
     const form = $('#ask-form', sheet);
-    fields.forEach((f) => {
-      const wrap = document.createElement('label');
-      wrap.className = 'fld';
-      wrap.innerHTML = `<span>${esc(f.label)}</span>
-        <input id="ask-${f.name}" type="${f.type || 'text'}"
-               value="${f.value != null ? esc(String(f.value)) : ''}"
-               placeholder="${f.placeholder ? esc(f.placeholder) : ''}">`;
-      form.appendChild(wrap);
-    });
+    for (const field of fields) {
+      const label = document.createElement('label');
+      label.className = 'fld';
+      const text = document.createElement('span');
+      text.textContent = field.label;
+      const input = document.createElement('input');
+      input.name = field.name;
+      input.type = field.type || 'text';
+      input.value = field.value ?? '';
+      input.placeholder = field.placeholder || '';
+      input.required = !field.optional;
+      if (field.min != null) input.min = field.min;
+      if (field.max != null) input.max = field.max;
+      if (field.step != null) input.step = field.step;
+      label.append(text, input);
+      form.appendChild(label);
+    }
     const ok = document.createElement('button');
     ok.className = 'btn btn-solid btn-block';
     ok.textContent = 'Готово';
-    ok.type = 'button';
-    ok.onclick = () => {
-      const out = {};
-      fields.forEach((f) => { out[f.name] = $('#ask-' + f.name, sheet).value.trim(); });
-      closeSheet();
-      resolve(out);
-    };
+    ok.type = 'submit';
     form.appendChild(ok);
-    const cancel = document.createElement('button');
-    cancel.className = 'btn btn-block';
-    cancel.textContent = 'Отмена';
-    cancel.type = 'button';
-    cancel.onclick = () => { closeSheet(); resolve(null); };
-    form.appendChild(cancel);
-    setTimeout(() => {
-      const first = $('input', form);
-      if (first && !TG) first.focus();
-    }, 60);
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      closeSheet(Object.fromEntries([...new FormData(form)].map(([key, value]) => [key, value.trim()])));
+    };
   });
 }
 
-function esc(v) {
-  return String(v == null ? '' : v).replace(/[&<>"']/g, (c) => (
-    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
-  ));
+function showGateError(message = '') {
+  const error = $('#gate-err');
+  error.textContent = message;
+  error.hidden = !message;
 }
 
-/* ---------- вход ---------- */
+async function showGate({ resume = false, message = '' } = {}) {
+  clearInterval(S.timer);
+  S.timer = null;
+  S.token = null;
+  S.user = null;
+  S.authMethod = '';
+  S.stateReady = false;
+  S.stateAt = null;
+  S.bots = [];
+  S.project = null;
+  S.config = null;
+  S.picked.clear();
+  S.pendingBots.clear();
+  S.vpn = { nodes: [], summary: {}, saved: [] };
+  S.vpnList = { nodes: [], page: 1, pages: 1, total: 0 };
+  S.vpnLoaded = false;
+  S.vpnLoading = false;
+  S.vpnRequest++;
+  closeSheet();
+  $('#app').hidden = true;
+  $('#gate').hidden = false;
+  setSelectMode(false);
+  resetFilters();
+  setLive('offline');
+  $('#gate-sub').textContent = 'Открой панель кнопкой «Открыть панель» в Telegram-боте.';
+  $('#gate-telegram').hidden = !TG?.initData;
+  $('#login-form').hidden = true;
+  $('#key-form').hidden = true;
+  showGateError(message);
+
+  try {
+    const session = await getJSON('/api/session');
+    if (resume && session.authed) {
+      S.authMethod = session.login ? 'Пароль панели' : 'Сохранённый сеанс';
+      return enter();
+    }
+    $('#login-form').hidden = !session.password_login;
+    $('#key-form').hidden = !session.key_login;
+    if (session.password_login || session.key_login) {
+      $('#gate-sub').textContent = 'Вход в панель управления.';
+    }
+  } catch (error) {
+    if (!message) showGateError(error.message);
+  }
+}
+
+async function doTelegram() {
+  const button = $('#gate-telegram');
+  button.disabled = true;
+  showGateError();
+  try {
+    const result = await api('tg', { initData: TG.initData });
+    S.token = result.token;
+    S.user = result.user;
+    S.authMethod = 'Telegram';
+    await enter();
+  } catch (error) {
+    await showGate({ message: 'Telegram не подтвердил вход. ' + error.message });
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function doLogin(event, method) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const button = $('button[type=submit]', form);
+  button.disabled = true;
+  showGateError();
+  try {
+    const payload = method === 'key'
+      ? { token: $('#in-key').value.trim() }
+      : { login: $('#in-login').value.trim(), password: $('#in-pass').value };
+    await api(method, payload);
+    form.reset();
+    S.authMethod = method === 'key' ? 'Ключ доступа' : 'Пароль панели';
+    await enter();
+  } catch (error) {
+    showGateError(error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
 
 async function boot() {
-  if (TG) {
+  if (TG?.initData) {
     TG.ready();
     TG.expand();
-    try { TG.setHeaderColor('#08090b'); } catch (e) {}
+    try { TG.setHeaderColor('#101311'); } catch {}
+    return doTelegram();
   }
-
-  const initData = TG && TG.initData ? TG.initData : '';
-
-  if (initData) {
-    $('#gate-sub').textContent = 'Проверяю вход через Telegram…';
-    try {
-      const r = await api('tg', { initData });
-      S.token = r.token;
-      S.user = r.user;
-      return enter();
-    } catch (e) {
-      $('#gate-sub').textContent = 'Telegram не подтвердил вход';
-      $('#gate-err').textContent = e.message;
-      return showPassword();
-    }
-  }
-
-  try {
-    const s = await getJSON('/api/session');
-    if (s.authed) return enter();
-  } catch (e) {}
-
-  $('#gate-sub').textContent = 'Вход по ключу доступа';
-  showPassword();
-}
-
-function showPassword() {
-  $('#login-form').hidden = false;
-}
-
-async function doKey(ev) {
-  ev.preventDefault();
-  $('#gate-err').textContent = '';
-  const btn = $('#in-submit');
-  btn.disabled = true;
-  try {
-    const key = $('#in-key').value.trim();
-    if (!key) throw new Error('Введите ключ');
-    await api('key', { token: key });
-    return enter();
-  } catch (e) {
-    $('#gate-err').textContent = e.message;
-  } finally {
-    btn.disabled = false;
-  }
+  return showGate({ resume: true });
 }
 
 async function enter() {
   $('#gate').hidden = true;
   $('#app').hidden = false;
+  showView('accounts');
 
   try {
     S.config = await getJSON('/api/config');
-  } catch (e) {
-    S.config = { servers: [], tasks: [], tg: false };
+  } catch (error) {
+    if (error.status === 401) return showGate({ message: 'Сеанс завершён. Войди снова.' });
+    S.config = { servers: [], tasks: [] };
+    fail(error);
   }
   fillForms();
   renderWho();
+  renderBots();
   await refresh();
-  startPolling();
+  if (!$('#app').hidden) startPolling();
 }
 
 function renderWho() {
-  const u = S.user;
-  const name = u ? (u.first_name || u.username || '') : 'RakCRMP';
-  $('#who').textContent = name;
-  $('#m-tg').textContent = u ? (u.username ? '@' + u.username : String(u.id)) : 'по ключу';
-  $('#m-project').textContent = projectTitle();
-  $('#m-servers').textContent = String((S.config && S.config.servers || []).length);
+  const user = S.user;
+  $('#who').textContent = user ? (user.first_name || user.username || '') : '';
+  $('#m-tg').textContent = user?.username ? '@' + user.username : (S.authMethod || '—');
+  const project = projectTitle();
+  $('#hero-project').textContent = project === '—' ? 'Игровой проект' : project;
+  $('#m-project').textContent = project;
+  $('#m-servers').textContent = String((S.config?.servers || []).length);
 }
 
 /* ---------- проект ---------- */
@@ -240,20 +275,19 @@ function projectList() {
 }
 
 function projectTitle() {
+  if (S.project?.title) return S.project.title;
   const list = projectList();
   const active = (S.config && S.config.active_project) || '';
   const hit = list.find((p) => p.key === active);
   if (hit) return hit.title;
-  // Живой ответ бота знает проект точнее, чем конфиг, снятый при входе.
-  const live = S.project || {};
-  return live.title || active || '—';
+  return active || '—';
 }
 
 function fillProjects() {
   const sel = $('#p-project');
   if (!sel) return;
   const list = projectList();
-  const active = (S.config && S.config.active_project) || '';
+  const active = currentProject();
   if (!list.length) {
     sel.innerHTML = '<option value="">проект один</option>';
     return;
@@ -266,36 +300,43 @@ function fillProjects() {
 }
 
 async function onSwitchProject() {
-  const sel = $('#p-project');
-  const key = sel ? sel.value : '';
-  if (!key) return;
-  const list = projectList();
-  const hit = list.find((p) => p.key === key) || {};
-  const active = (S.config && S.config.active_project) || '';
+  const key = $('#p-project').value;
+  if (!key || S.switchPending) return;
+  const hit = projectList().find(p => p.key === key);
+  const active = currentProject();
   if (key === active) {
     good('Этот проект уже активен');
     return;
   }
-  const running = (S.bots || []).length;
-  const warning = `Переключить проект на «${hit.title || key}»?\n\n` +
-    `Будут сохранены текущие аккаунты, остановлены боты (${running}) ` +
-    `и загружены аккаунты проекта «${hit.title || key}».`;
-  if (!confirm(warning)) return;
+  const running = S.bots.filter(isRunning).length;
+  const confirmed = await choose(`Перейти в проект «${hit?.title || key}»?`, [{
+    label: 'Переключить проект', value: true,
+    note: `Текущий реестр сохранится. Активных аккаунтов к остановке: ${running}.`,
+  }]);
+  if (!confirmed || S.switchPending || currentProject() !== active) return;
   const btn = $('#p-go');
-  if (btn) btn.disabled = true;
+  btn.disabled = true;
+  S.switchPending = true;
   try {
     const r = await api('switch_project', { project: key });
     const res = r.result || {};
     good(`Проект: ${(res.project || {}).title || key}. ` +
          `Остановлено ${res.stopped || 0}, загружено ${res.loaded || 0}`);
+    S.project = res.project?.key ? res.project : { key, title: hit?.title };
+    S.bots = [];
+    S.stateReady = false;
+    setSelectMode(false);
+    resetFilters();
+    if (S.config) S.config.active_project = key;
     S.config = await getJSON('/api/config');
     fillForms();
     renderWho();
-    await refresh();
   } catch (e) {
     fail(e);
   } finally {
-    if (btn) btn.disabled = false;
+    S.switchPending = false;
+    btn.disabled = false;
+    await refresh(true);
   }
 }
 
@@ -304,348 +345,548 @@ async function onSwitchProject() {
 function fillForms() {
   const servers = (S.config && S.config.servers) || [];
   const tasks = (S.config && S.config.tasks) || ['lvl', 'quest', 'mine', 'factory', 'bus', 'farm', 'stop'];
-  const taskNames = {
-    lvl: 'Прокачка', quest: 'Квесты', mine: 'Шахта', factory: 'Завод',
-    bus: 'Автобус', farm: 'Ферма', stop: 'Без задачи',
-  };
-
   const serverSel = $('#c-server');
-  serverSel.innerHTML = servers.length
-    ? servers.map((s) => `<option value="${esc(s)}">${esc(s)}</option>`).join('')
-    : '<option value="">нет списка серверов</option>';
-
-  const taskOpts = tasks.map(
-    (t) => `<option value="${esc(t)}">${esc(taskNames[t] || t)}</option>`
-  ).join('');
-  $('#c-task').innerHTML = taskOpts;
-  $('#s-task').innerHTML = taskOpts;
+  const server = serverSel.value;
+  serverSel.replaceChildren(...(servers.length ? servers.map(value => new Option(value, value))
+    : [new Option('Нет списка серверов', '')]));
+  if (servers.includes(server)) serverSel.value = server;
+  for (const select of [$('#c-task'), $('#s-task')]) {
+    const active = select.value;
+    select.replaceChildren(...tasks.map(task => new Option(TASK_NAMES[task] || task, task)));
+    if (tasks.includes(active)) select.value = active;
+  }
 
   fillProjects();
   fillProxySelect();
 }
 
 function fillProxySelect() {
-  // Опрос перерисовывает список каждые 4 секунды. Без сохранения выбора
-  // форма создания теряла бы выбранный прокси на каждом тике.
-  const keep = ($('#c-proxy') || {}).value || '';
-  const saved = (S.vpn && S.vpn.saved) || [];
-  const nodes = (S.vpnList && S.vpnList.nodes) || [];
-  const opts = ['<option value="">Своё IP — без прокси</option>'];
-  saved.forEach((p) => {
-    opts.push(`<option value="${esc(p.proxy)}">${esc(p.name || p.proxy)}</option>`);
-  });
-  nodes.filter((n) => n.usable).forEach((n) => {
-    opts.push(`<option value="node:${esc(n.key)}">${esc(n.name)}</option>`);
-  });
-  $('#c-proxy').innerHTML = opts.join('');
-  if (keep) {
-    const sel = $('#c-proxy');
-    if ([...sel.options].some((o) => o.value === keep)) sel.value = keep;
+  const select = $('#c-proxy');
+  const keep = select.value;
+  const options = proxyOptions();
+  const previous = select.selectedOptions[0];
+  if (keep && previous && !options.some(option => option.value === keep)) {
+    options.push({ label: previous.textContent, value: keep });
   }
+  const existing = [...select.options].map(option => ({ label: option.textContent, value: option.value }));
+  if (JSON.stringify(existing) === JSON.stringify(options.map(({ label, value }) => ({ label, value })))) return;
+  select.replaceChildren(...options.map(option => new Option(option.label, option.value)));
+  select.value = keep;
 }
 
-/* ---------- обновление ---------- */
+/* Состояние и список аккаунтов */
 
-async function refresh() {
+async function refresh(afterCurrent = false) {
+  if ($('#app').hidden || (S.switchPending && !afterCurrent)) return false;
+  if (S.refreshRequest) {
+    if (!afterCurrent) return S.refreshRequest;
+    await S.refreshRequest;
+    return refresh();
+  }
+  S.refreshRequest = readState().finally(() => { S.refreshRequest = null; });
+  return S.refreshRequest;
+}
+
+async function readState() {
   try {
-    const st = await getJSON('/api/state');
-    S.bots = st.bots || [];
-    if (st.project && st.project.key) {
-      // Живой проект от бота: если его переключили из Telegram, панель
-      // покажет это без перезагрузки страницы.
-      const changed = S.project && S.project.key !== st.project.key;
-      S.project = st.project;
-      if (changed) {
-        try { S.config = await getJSON('/api/config'); } catch (e) {}
+    const state = await getJSON('/api/state');
+    if ($('#app').hidden || S.switchPending) return false;
+    if (state.error || !Array.isArray(state.bots)) {
+      setLive('offline');
+      renderBots();
+      return false;
+    }
+    const project = state.project;
+    if (project?.key) {
+      const current = S.project?.key || S.config?.active_project;
+      S.project = project;
+      if (current && current !== project.key) {
+        S.picked.clear();
+        S.serverFilter = '';
+        S.pendingBots.clear();
+        closeSheet();
+        if (S.config) S.config.active_project = project.key;
+        try { S.config = await getJSON('/api/config'); } catch {}
         fillForms();
       }
-      const el = $('#m-project');
-      if (el) el.textContent = projectTitle();
     }
-    if (st.vpn && st.vpn.nodes) {
-      S.vpn = st.vpn;
-      if (!S.vpnLoaded) {
-        S.vpnList = st.vpn;
+    S.bots = state.bots;
+    const valid = new Set(S.bots.map(bot => bot.id));
+    for (const id of S.picked) if (!valid.has(id)) S.picked.delete(id);
+    S.stateReady = true;
+    S.stateAt = new Date(Number(state.ts) > 0 ? state.ts * 1000 : Date.now());
+    if (state.vpn?.nodes) {
+      S.vpn = state.vpn;
+      if (!S.vpnLoaded && !S.vpnLoading) {
+        S.vpnList = state.vpn;
         S.vpnLoaded = true;
       }
     }
-    setLive(true, st.live);
+    setLive(state.live ? 'live' : 'stale');
+    renderWho();
+    fillServerFilter();
+    if (S.view === 'accounts') renderBots();
+    renderBulk();
+    if (S.view === 'proxy' && !S.vpnLoading) renderVpn();
+    else fillProxySelect();
+    return true;
+  } catch (error) {
+    if ($('#app').hidden) return false;
+    if (error.status === 401) {
+      await showGate({ message: 'Сеанс завершён. Войди снова.' });
+      return false;
+    }
+    setLive('offline');
     renderBots();
-    renderStats();
-    renderVpn();
-  } catch (e) {
-    setLive(false, false);
+    return false;
   }
 }
 
-function setLive(on, live) {
-  const el = $('#live');
-  el.classList.toggle('dead', !on);
-  $('em', el).textContent = on ? (live ? 'живой' : 'снимок') : 'нет связи';
+function setLive(mode) {
+  const badge = $('#live');
+  badge.classList.toggle('dead', mode === 'offline');
+  badge.classList.toggle('stale', mode === 'stale');
+  $('em', badge).textContent = { live: 'На связи', stale: 'Снимок', offline: 'Нет связи' }[mode];
+  const updated = $('#last-update');
+  if (S.stateAt) {
+    updated.dateTime = S.stateAt.toISOString();
+    updated.textContent = S.stateAt.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  } else {
+    updated.removeAttribute('datetime');
+    updated.textContent = '—';
+  }
 }
 
 function startPolling() {
-  if (S.timer) clearInterval(S.timer);
+  clearInterval(S.timer);
   S.timer = setInterval(() => {
-    if (document.hidden) return;
-    refresh();
+    if (!document.hidden) refresh();
   }, 4000);
 }
 
-/* ---------- отрисовка аккаунтов ---------- */
-
-/* Статусы бота — русские строки: «В игре (заспавнен)», «Очередь #3»,
-   «Подключение…», «Остановлен», «ЗАБАНЕН». Проверяем по подстрокам,
-   а не по точному равенству: строку с таймером целиком не сравнить. */
 function statusKind(bot) {
-  if (bot.banned) return 'bad';
-  const s = String(bot.status || '').toLowerCase();
-  if (s.includes('бан')) return 'bad';
-  if (s.includes('в игре') || s.includes('игр')) return 'work';
-  if (s.includes('очеред') || s.includes('подключ') || s.includes('ожидан')) return 'online';
-  if (s.includes('ошибк') || s.includes('прокси не')) return 'bad';
-  return '';
+  const status = String(bot.status || '').toLowerCase();
+  if (bot.banned || status.includes('забанен')) return 'banned';
+  if (/ошибк|кикнут|прокси не|парковк/.test(status)) return 'error';
+  if (status.includes('в игре')) return 'game';
+  if (/очеред|подключени|ожидани|авторизаци/.test(status)) return 'connecting';
+  return 'offline';
 }
 
 function isRunning(bot) {
-  const s = String(bot.status || '').toLowerCase();
-  if (!s) return false;
-  return !(s.includes('остановлен') || s.includes('отключен') || s.includes('бан'));
+  return ['game', 'connecting'].includes(statusKind(bot));
+}
+
+const statusFilter = {
+  online: ['game'], connecting: ['connecting'], offline: ['offline'],
+  issues: ['banned', 'error'],
+};
+const statusRank = {game: 0, connecting: 1, offline: 2, error: 3, banned: 4};
+const russianOrder = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' });
+const shortMoney = new Intl.NumberFormat('ru-RU', { notation: 'compact', maximumFractionDigits: 1 });
+const money = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
+
+let favorites = new Set();
+try {
+  const saved = JSON.parse(localStorage.getItem('rakcrmp:favorites') || '[]');
+  if (Array.isArray(saved)) favorites = new Set(saved);
+} catch {}
+
+function favoriteKey(bot) {
+  return JSON.stringify([S.project?.key || S.config?.active_project || '', bot.id, bot.nickname]);
+}
+
+function toggleFavorite(bot) {
+  const key = favoriteKey(bot);
+  if (!favorites.delete(key)) favorites.add(key);
+  try { localStorage.setItem('rakcrmp:favorites', JSON.stringify([...favorites])); } catch {}
+  renderBots();
 }
 
 function visibleBots() {
-  const q = S.query.toLowerCase();
-  return S.bots.filter((b) => {
-    if (S.filter === 'online' && !isRunning(b)) return false;
-    if (S.filter === 'offline' && isRunning(b)) return false;
-    if (S.filter === 'banned' && !b.banned) return false;
-    if (!q) return true;
-    return String(b.nickname || '').toLowerCase().includes(q)
-        || String(b.server || '').toLowerCase().includes(q);
+  const query = S.query.toLowerCase();
+  const result = S.bots.filter(bot => {
+    if (statusFilter[S.filter] && !statusFilter[S.filter].includes(statusKind(bot))) return false;
+    if (S.serverFilter && bot.server !== S.serverFilter) return false;
+    if (S.onlyFavorites && !favorites.has(favoriteKey(bot))) return false;
+    return [bot.nickname, bot.server, TASK_NAMES[bot.task] || bot.task, '#' + bot.id]
+      .some(value => String(value || '').toLowerCase().includes(query));
   });
+  const compare = {
+    status: (a, b) => statusRank[statusKind(a)] - statusRank[statusKind(b)],
+    name: (a, b) => russianOrder.compare(a.nickname || '', b.nickname || ''),
+    level: (a, b) => Number(b.level_num ?? -1) - Number(a.level_num ?? -1),
+    balance: (a, b) => Number(b.money || 0) - Number(a.money || 0),
+    id: (a, b) => a.id - b.id,
+  }[S.sort];
+  return result.sort((a, b) => compare(a, b) || a.id - b.id);
+}
+
+function fillServerFilter() {
+  const select = $('#server-filter');
+  const servers = [...new Set(S.bots.map(bot => bot.server).filter(Boolean))].sort(russianOrder.compare);
+  const old = [...select.options].slice(1).map(option => option.value);
+  if (JSON.stringify(old) !== JSON.stringify(servers)) {
+    select.replaceChildren(new Option('Все серверы', ''), ...servers.map(server => new Option(server, server)));
+  }
+  if (!servers.includes(S.serverFilter)) S.serverFilter = '';
+  select.value = S.serverFilter;
+}
+
+function applyFilter(value) {
+  S.filter = value;
+  for (const chip of $$('#filters [data-filter]')) {
+    const selected = chip.dataset.filter === value;
+    chip.classList.toggle('on', selected);
+    chip.setAttribute('aria-pressed', String(selected));
+  }
+  renderBots();
+  renderBulk();
 }
 
 function renderStats() {
-  const all = S.bots.length;
-  const online = S.bots.filter((b) => isRunning(b)).length;
-  const banned = S.bots.filter((b) => b.banned).length;
-  $('#stat-row').innerHTML = `
-    <div class="stat"><b>${all}</b><span>всего</span></div>
-    <div class="stat"><b>${online}</b><span>в игре</span></div>
-    <div class="stat"><b>${banned}</b><span>бан</span></div>`;
+  const counts = { all: S.bots.length, online: 0, connecting: 0, issues: 0 };
+  for (const bot of S.bots) {
+    const kind = statusKind(bot);
+    if (kind === 'game') counts.online++;
+    if (kind === 'connecting') counts.connecting++;
+    if (kind === 'error' || kind === 'banned') counts.issues++;
+  }
+  for (const card of $$('#stat-row [data-stat]')) {
+    const key = card.dataset.stat;
+    const selected = S.filter === key;
+    $('strong', card).textContent = S.stateReady ? counts[key] : '—';
+    card.classList.toggle('on', selected);
+    card.setAttribute('aria-pressed', String(selected));
+  }
+}
+
+function resetFilters() {
+  S.query = '';
+  S.serverFilter = '';
+  S.onlyFavorites = false;
+  $('#q').value = '';
+  $('#server-filter').value = '';
+  $('#only-favorites').classList.remove('on');
+  $('#only-favorites').setAttribute('aria-pressed', 'false');
+  applyFilter('all');
+}
+
+function renderEmpty(bots) {
+  $('#bots-empty').hidden = bots.length > 0;
+  if (bots.length) return;
+  const title = $('#bots-empty-title');
+  const text = $('#bots-empty-text');
+  const action = $('#bots-empty-action');
+  if (!S.stateReady) {
+    title.textContent = 'Ожидаем данные от RakCRMP';
+    text.textContent = 'Список появится, когда панель получит состояние сервиса.';
+    action.textContent = 'Обновить';
+    action.onclick = () => refresh();
+  } else if (S.bots.length) {
+    title.textContent = 'По этим условиям ничего нет';
+    text.textContent = 'Попробуй изменить поиск или сбросить фильтры.';
+    action.textContent = 'Сбросить фильтры';
+    action.onclick = resetFilters;
+  } else {
+    title.textContent = 'В этом проекте пока нет аккаунтов';
+    text.textContent = 'Создай первый аккаунт, чтобы подключить его к серверу.';
+    action.textContent = 'Добавить аккаунт';
+    action.onclick = () => showView('create');
+  }
 }
 
 function renderBots() {
   const list = $('#bots');
   const bots = visibleBots();
-  $('#bots-empty').hidden = bots.length > 0;
-  list.innerHTML = '';
+  const focused = document.activeElement;
+  const focusCard = list.contains(focused) ? focused.closest('[data-bot-id]')?.dataset.botId : null;
+  const focusAction = focusCard ? focused.dataset.act || (focused.type === 'checkbox' ? 'pick' : '') : '';
+  renderStats();
+  renderEmpty(bots);
+  $('#bots-count').textContent = S.stateReady ? `Показано ${bots.length} из ${S.bots.length}` : '';
 
-  bots.forEach((bot) => {
+  const fragment = document.createDocumentFragment();
+  for (const bot of bots) {
     const kind = statusKind(bot);
     const picked = S.picked.has(bot.id);
-    const el = document.createElement('div');
-    el.className = 'bot' + (picked ? ' picked' : '');
-
-    const pos = Array.isArray(bot.position)
-      ? bot.position.map((v) => Number(v).toFixed(1)).join(', ')
-      : '';
-    const lvl = bot.lvl || {};
-    const line = [lvl.station, lvl.phase, lvl.report].filter(Boolean).join(' · ') || pos;
-
-    el.innerHTML = `
+    const favorite = favorites.has(favoriteKey(bot));
+    const busy = S.pendingBots.has(bot.id);
+    const nick = bot.nickname || `Аккаунт #${bot.id}`;
+    const task = TASK_NAMES[bot.task] || bot.task || '—';
+    const note = bot.lvl?.phase || '';
+    const card = document.createElement('article');
+    card.className = 'bot' + (picked ? ' picked' : '');
+    card.dataset.botId = String(bot.id);
+    card.innerHTML = `
       <div class="bot-top">
-        <span class="dot ${kind}"></span>
-        <span class="bot-name">${esc(bot.nickname || '—')}</span>
-        <span class="bot-id">#${bot.id}</span>
-        <span class="bot-srv">${esc(bot.server || '')}</span>
+        ${S.selectMode ? `<input type="checkbox" aria-label="Выбрать ${esc(nick)}" ${picked ? 'checked' : ''}>` : ''}
+        <div class="bot-top-main"><h3 class="bot-name">${esc(nick)}</h3>
+          <div class="bot-srv">${esc(bot.server || 'Сервер не задан')} <span class="bot-id">· #${esc(bot.id)}</span></div>
+        </div>
+        <button type="button" class="icon pin" data-act="favorite" aria-label="${favorite ? 'Убрать из избранного' : 'В избранное'}" aria-pressed="${favorite}">${favorite ? '★' : '☆'}</button>
       </div>
       <div class="bot-meta">
-        <span>ур. <b>${bot.level_num != null ? esc(bot.level_num) : '—'}</b>${
-          bot.exp_percent != null ? ` · ${esc(bot.exp_percent)}%` : ''}</span>
-        <span><b>${fmtMoney(bot.money)}</b></span>
-        <span>${esc(bot.task || '—')}</span>
+        <span>Уровень<b class="num">${esc(bot.level_num ?? '—')}${bot.exp_percent != null ? ' · ' + esc(bot.exp_percent) + '%' : ''}</b></span>
+        <span>Баланс<b class="num">${shortMoney.format(bot.money || 0)}</b></span>
+        <span>Задача<b title="${esc(task)}">${esc(task)}</b></span>
       </div>
-      ${line ? `<div class="bot-line">${esc(line)}</div>` : ''}
-      <div class="bot-acts">
-        <button class="btn" data-act="toggle">${isRunning(bot) ? '■ Стоп' : '▶ Старт'}</button>
-        <button class="btn" data-act="task">Задача</button>
-        <button class="btn" data-act="world">В мир</button>
-        <button class="btn" data-act="more">⋯</button>
+      ${note ? `<div class="bot-line">${esc(note)}</div>` : ''}
+      <div class="bot-foot">
+        <span class="status ${kind}" title="${esc(bot.status)}"><i class="dot ${kind}"></i>${STATUS_LABELS[kind]}</span>
+        <div class="bot-acts">
+          <button type="button" class="btn btn-sm" data-act="details">Карточка</button>
+          <button type="button" class="btn btn-sm ${isRunning(bot) ? '' : 'btn-solid'}" data-act="toggle" ${busy || S.selectMode || kind === 'banned' ? 'disabled' : ''}>${busy ? '…' : (isRunning(bot) ? 'Стоп' : 'Старт')}</button>
+        </div>
       </div>`;
-
-    if (S.selectMode) {
-      el.onclick = (ev) => {
-        if (ev.target.closest('button')) return;
-        togglePick(bot.id);
-      };
-    }
-    $$('button', el).forEach((btn) => {
-      btn.onclick = (ev) => {
-        ev.stopPropagation();
-        if (S.selectMode && btn.dataset.act !== 'more') {
-          togglePick(bot.id);
-          return;
-        }
-        onBotAction(bot, btn.dataset.act);
-      };
+    $('input', card)?.addEventListener('change', () => togglePick(bot.id));
+    card.addEventListener('click', event => {
+      const action = event.target.closest('button')?.dataset.act;
+      if (action === 'favorite') toggleFavorite(bot);
+      else if (action === 'details') showBotDetails(bot);
+      else if (action === 'toggle') onBotAction(bot, action);
+      else if (!event.target.closest('input') && S.selectMode) togglePick(bot.id);
     });
-
-    list.appendChild(el);
-  });
-}
-
-function fmtMoney(v) {
-  const n = Number(v || 0);
-  if (!n) return '0';
-  if (n >= 1e9) return (n / 1e9).toFixed(1) + 'B';
-  if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
-  if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
-  return String(Math.round(n));
-}
-
-/* ---------- действия ---------- */
-
-async function onBotAction(bot, act) {
-  try {
-    if (act === 'toggle') {
-      const running = isRunning(bot);
-      await api(running ? 'stop' : 'start', { id: bot.id });
-      good(running ? 'Остановлен' : 'Запущен');
-      return refresh();
+    fragment.appendChild(card);
+  }
+  list.replaceChildren(fragment);
+  if (focusCard && focusAction) {
+    const card = [...list.children].find(el => el.dataset.botId === focusCard);
+    if (card) {
+      const control = focusAction === 'pick' ? $('input', card) : $$('button', card).find(btn => btn.dataset.act === focusAction);
+      control?.focus({ preventScroll: true });
     }
-    if (act === 'task') {
-      const tasks = (S.config && S.config.tasks) || [];
-      const names = {
-        lvl: 'Прокачка', quest: 'Квесты', mine: 'Шахта', factory: 'Завод',
-        bus: 'Автобус', farm: 'Ферма', stop: 'Без задачи',
-      };
-      const t = await choose('Задача для ' + (bot.nickname || '#' + bot.id),
-        tasks.map((v) => ({ label: names[v] || v, value: v })));
-      if (!t) return;
-      await api('task', { id: bot.id, task: t });
-      good('Задача: ' + (names[t] || t));
-      return refresh();
-    }
-    if (act === 'world') {
-      await api('real_world', { id: bot.id });
-      good('Отправляю в мир');
-      return refresh();
-    }
-    if (act === 'more') {
-      const pick = await choose('Ещё — ' + (bot.nickname || '#' + bot.id), [
-        { label: 'Перезапустить', value: 'restart' },
-        { label: 'Сменить прокси', value: 'proxy' },
-        { label: 'Цель по уровню', value: 'goal' },
-        { label: 'Телепорт по координатам', value: 'goto' },
-        { label: 'Снять бан', value: 'unban' },
-        { label: 'Удалить аккаунт', value: 'delete' },
-      ]);
-      if (!pick) return;
-      return onBotAction(bot, pick);
-    }
-    if (act === 'restart') {
-      await api('restart', { id: bot.id });
-      good('Перезапущен');
-      return refresh();
-    }
-    if (act === 'proxy') {
-      const saved = S.vpn.saved || [];
-      const opts = [{ label: 'Своё IP — без прокси', value: 'none' }];
-      saved.forEach((p) => opts.push({ label: p.name || p.proxy, value: p.proxy }));
-      (S.vpn.nodes || []).filter((n) => n.usable).forEach(
-        (n) => opts.push({ label: n.name, note: n.address, value: 'node:' + n.key }));
-      const v = await choose('Прокси', opts);
-      if (!v) return;
-      if (v.startsWith('node:')) {
-        await api('proxy_bot', { id: bot.id, node: v.slice(5) });
-      } else {
-        await api('proxy_bot', { id: bot.id, proxy: v });
-      }
-      good('Прокси применён');
-      return refresh();
-    }
-    if (act === 'goal') {
-      const f = await askForm('Цель по уровню', [
-        { name: 'level', label: 'Уровень, 0 — снять', type: 'number', value: 0 },
-      ]);
-      if (!f) return;
-      await api('goal_many', { ids: [bot.id], level: Number(f.level) });
-      good('Цель задана');
-      return refresh();
-    }
-    if (act === 'goto') {
-      const f = await askForm('Телепорт', [
-        { name: 'x', label: 'X', type: 'number' },
-        { name: 'y', label: 'Y', type: 'number' },
-        { name: 'z', label: 'Z', type: 'number' },
-      ]);
-      if (!f) return;
-      await api('goto', { id: bot.id, x: Number(f.x), y: Number(f.y), z: Number(f.z) });
-      good('Телепорт отправлен');
-      return refresh();
-    }
-    if (act === 'unban') {
-      await api('unban', { id: bot.id });
-      good('Разбан отправлен');
-      return refresh();
-    }
-    if (act === 'delete') {
-      const sure = await choose('Удалить ' + (bot.nickname || '#' + bot.id) + '?', [
-        { label: 'Да, удалить', value: true },
-      ]);
-      if (!sure) return;
-      await api('delete', { id: bot.id });
-      S.picked.delete(bot.id);
-      good('Удалён');
-      return refresh();
-    }
-  } catch (e) {
-    fail(e);
   }
 }
 
-/* ---------- выделение и массовые ---------- */
+function showBotDetails(bot) {
+  const kind = statusKind(bot);
+  const label = bot.nickname || `Аккаунт #${bot.id}`;
+  const position = bot.position?.length === 3 ? bot.position.map(value => Number(value).toFixed(1)).join(' / ') : '—';
+  const lines = (bot.logs || []).filter(Boolean).map(line => String(line).replace(
+    /((?:пароль|password|token|токен|api[_ -]?key)\s*[:=]\s*)\S+/giu, '$1••••'
+  ));
+  const progress = Number(bot.exp_percent);
+  const showProgress = bot.exp_percent != null && Number.isFinite(progress);
+  const sheet = openSheet(label, `
+    <div class="detail-cluster">
+      <span class="status ${kind}"><i class="dot ${kind}"></i>${esc(bot.status || STATUS_LABELS[kind])}</span>
+      <div class="kv"><span>Сервер</span><b>${esc(bot.server || '—')} · #${esc(bot.id)}</b></div>
+      <div class="kv"><span>Задача</span><b>${esc(TASK_NAMES[bot.task] || bot.task || '—')}</b></div>
+      <div class="kv"><span>Баланс</span><b>${money.format(bot.money || 0)}</b></div>
+      <div class="kv"><span>Координаты</span><b>${esc(position)}</b></div>
+      <div class="kv"><span>Подключение</span><b>${bot.proxy ? 'Через прокси' : 'Напрямую'}</b></div>
+      <div class="kv"><span>Уровень</span><b>${esc(bot.level_num ?? '—')}${showProgress ? ' · ' + esc(progress) + '%' : ''}</b></div>
+      ${showProgress ? `<progress value="${Math.max(0, Math.min(100, progress))}" max="100" aria-label="Опыт до следующего уровня"></progress>` : ''}
+    </div>
+    <div class="btn-row">
+      <button type="button" class="btn btn-solid" data-detail="toggle" ${kind === 'banned' ? 'disabled' : ''}>${isRunning(bot) ? 'Остановить' : 'Запустить'}</button>
+      <button type="button" class="btn" data-detail="stats">Обновить статистику</button>
+      <button type="button" class="btn" data-detail="task">Сменить задачу</button>
+      <button type="button" class="btn" data-detail="world">В мир</button>
+      <button type="button" class="btn" data-detail="more">Ещё</button>
+    </div>
+    <h3>Последние события</h3>
+    ${lines.length ? `<ul class="detail-log">${lines.map(line => `<li>${esc(line)}</li>`).join('')}</ul>` : '<p class="muted">У этого аккаунта ещё нет записей.</p>'}
+  `);
+  for (const button of $$('[data-detail]', sheet)) {
+    button.onclick = () => {
+      closeSheet();
+      const current = S.bots.find(item => item.id === bot.id);
+      if (current) onBotAction(current, button.dataset.detail);
+    };
+  }
+}
+
+/* Действия над аккаунтами */
+
+function currentProject() {
+  return S.project?.key || S.config?.active_project || '';
+}
+
+function checkProject(project) {
+  if (S.switchPending || currentProject() !== project) {
+    throw new Error('Проект изменился. Открой действие заново.');
+  }
+}
+
+function proxyOptions() {
+  const saved = S.vpn.saved || [];
+  const nodes = [...new Map([...(S.vpn.nodes || []), ...(S.vpnList.nodes || [])]
+    .map(node => [node.key, node])).values()];
+  return [
+    { label: 'Напрямую, через IP Bothost', value: '' },
+    ...saved.map(proxy => ({ label: proxy.name || proxyLabel(proxy.proxy), value: proxy.proxy })),
+    ...nodes.filter(node => node.usable).map(node => ({
+      label: node.name, note: node.address, value: 'node:' + node.key,
+    })),
+  ];
+}
+
+function proxyLabel(value) {
+  try {
+    const url = new URL(value);
+    return url.host || 'Сохранённый прокси';
+  } catch {
+    return 'Сохранённый прокси';
+  }
+}
+
+async function runBotCommand(bot, endpoint, payload, message, project) {
+  checkProject(project);
+  if (S.pendingBots.has(bot.id)) return;
+  if (!S.bots.some(item => item.id === bot.id && item.nickname === bot.nickname)) {
+    throw new Error('Этот аккаунт уже исчез из списка.');
+  }
+  S.pendingBots.add(bot.id);
+  renderBots();
+  try {
+    const { result } = await api(endpoint, payload);
+    good(typeof message === 'function' ? message(result || {}) : message);
+    await refresh(true);
+  } finally {
+    S.pendingBots.delete(bot.id);
+    renderBots();
+  }
+}
+
+async function onBotAction(bot, action) {
+  const project = currentProject();
+  const id = bot.id;
+  const nick = bot.nickname || '#' + id;
+  const execute = (path, body, text) => runBotCommand(bot, path, body, text, project);
+  try {
+    if (action === 'more') {
+      const options = [
+        { label: 'Перезапустить', value: 'restart' },
+        { label: 'Сменить прокси', value: 'proxy' },
+        { label: 'Цель по уровню', value: 'goal' },
+        { label: 'Переместить к координатам', value: 'goto' },
+        { label: 'Удалить аккаунт', value: 'delete' },
+      ];
+      if (bot.banned) options.unshift({ label: 'Снять локальную отметку о бане', value: 'unban' });
+      const next = await choose(nick, options);
+      checkProject(project);
+      if (next) await onBotAction(bot, next);
+      return;
+    }
+    if (action === 'toggle') {
+      const running = isRunning(bot);
+      return await execute(running ? 'stop' : 'start', { id }, running ? 'Команда остановки отправлена' : 'Команда запуска отправлена');
+    }
+    if (action === 'task') {
+      const tasks = S.config?.tasks || Object.keys(TASK_NAMES);
+      const task = await choose('Задача для ' + nick, tasks.map(value => ({
+        label: TASK_NAMES[value] || value, value, note: value === bot.task ? 'Текущая задача' : '',
+      })));
+      if (task !== null) await execute('task', { id, task }, 'Задача изменена');
+      return;
+    }
+    if (action === 'proxy') {
+      const proxy = await choose('Прокси для ' + nick, proxyOptions());
+      if (proxy === null) return;
+      if (proxy.startsWith('node:')) {
+        await execute('proxy_many', { ids: [id], node: proxy.slice(5) }, 'Смена прокси поставлена в очередь');
+      } else {
+        await execute('proxy_bot', { id, proxy: proxy || 'none' }, 'Подключение обновлено');
+      }
+      return;
+    }
+    if (action === 'goal') {
+      const level = await askLevel();
+      if (level !== null) await execute('goal_many', { ids: [id], level }, 'Цель обновлена');
+      return;
+    }
+    if (action === 'goto') {
+      const axes = ['x', 'y', 'z'].map(name => ({ name, label: name.toUpperCase(), type: 'number', step: 'any' }));
+      const value = await askForm('Координаты', axes);
+      if (value) await execute('goto', { id, x: Number(value.x), y: Number(value.y), z: Number(value.z) }, 'Команда перемещения отправлена');
+      return;
+    }
+    if (action === 'delete') {
+      if (!await choose('Удалить ' + nick + '?', [{ label: 'Удалить аккаунт из реестра', value: true }])) return;
+      const savedFavorite = favoriteKey(bot);
+      await execute('delete', { id }, 'Аккаунт удалён');
+      if (favorites.delete(savedFavorite)) {
+        try { localStorage.setItem('rakcrmp:favorites', JSON.stringify([...favorites])); } catch {}
+      }
+      return;
+    }
+    const commands = {
+      restart: ['restart', 'Команда перезапуска отправлена'],
+      world: ['real_world', result => result.count ? 'Выход в мир поставлен в очередь' : 'Аккаунт ещё не подключён'],
+      stats: ['stats', result => result.count ? 'Обновление статистики поставлено в очередь' : 'Аккаунт ещё не подключён'],
+      unban: ['unban', 'Локальная отметка снята'],
+    };
+    if (commands[action]) await execute(commands[action][0], { id }, commands[action][1]);
+  } catch (error) {
+    fail(error);
+  }
+}
+
+async function askLevel() {
+  const form = await askForm('Цель по уровню', [
+    { name: 'level', label: 'Уровень (0 — снять цель)', type: 'number', value: 0, min: 0, max: 200, step: 1 },
+  ]);
+  return form ? Number(form.level) : null;
+}
 
 function togglePick(id) {
-  if (S.picked.has(id)) S.picked.delete(id);
-  else S.picked.add(id);
+  if (!S.picked.delete(id)) S.picked.add(id);
+  renderBots();
+  renderBulk();
+}
+
+function setSelectMode(active) {
+  S.selectMode = active;
+  if (!active) S.picked.clear();
+  const button = $('#btn-select');
+  button.classList.toggle('on', active);
+  button.setAttribute('aria-pressed', String(active));
+  button.textContent = active ? 'Готово' : 'Выбрать';
   renderBots();
   renderBulk();
 }
 
 function renderBulk() {
-  const bar = $('#bulkbar');
-  const n = S.picked.size;
-  bar.hidden = !(S.selectMode && n > 0);
-  $('#bulk-count').textContent = 'Выбрано: ' + n;
+  const count = S.picked.size;
+  $('#selection-tools').hidden = !S.selectMode;
+  $('#bulkbar').hidden = S.view !== 'accounts' || !S.selectMode || !count;
+  $('#bulk-count').textContent = 'Выбрано: ' + count;
+  $('#pick-visible').disabled = !visibleBots().length;
+  $('#pick-clear').disabled = !count;
+  for (const button of $$('#bulkbar .bulk-actions button')) button.disabled = S.bulkPending;
 }
 
 async function bulk(action) {
   const ids = [...S.picked];
-  if (!ids.length) return toast('Никого не выбрала', 'bad');
+  if (!ids.length || S.bulkPending) return;
+  const project = currentProject();
+  let payload = { ids };
   try {
     if (action === 'goal_many') {
-      const f = await askForm('Цель по уровню', [
-        { name: 'level', label: 'Уровень, 0 — снять', type: 'number', value: 0 },
-      ]);
-      if (!f) return;
-      await api('goal_many', { ids, level: Number(f.level) });
+      const level = await askLevel();
+      if (level === null) return;
+      payload.level = level;
     } else if (action === 'delete_many') {
-      const sure = await choose(`Удалить ${ids.length} аккаунтов?`, [
-        { label: 'Да, удалить', value: true },
+      const confirmed = await choose(`Удалить аккаунты (${ids.length})?`, [
+        { label: 'Удалить выбранные аккаунты из реестра', value: true },
       ]);
-      if (!sure) return;
-      await api('delete_many', { ids });
-      S.picked.clear();
-    } else {
-      await api(action, { ids });
+      if (!confirmed) return;
     }
-    good('Готово');
+    checkProject(project);
+    S.bulkPending = true;
     renderBulk();
-    refresh();
-  } catch (e) {
-    fail(e);
+    const { result } = await api(action, payload);
+    const count = result?.count ?? ids.length;
+    good(count ? `Аккаунтов в операции: ${count} из ${ids.length}` : 'Нет подходящих аккаунтов для этой операции');
+    if (action === 'delete_many') S.picked.clear();
+    await refresh(true);
+  } catch (error) {
+    fail(error);
+  } finally {
+    S.bulkPending = false;
+    renderBulk();
   }
 }
 
@@ -680,244 +921,354 @@ function nodeStatus(n) {
 }
 
 function renderVpn() {
-  const sum = (S.vpn && S.vpn.summary) || {};
-  const list = S.vpnList || {};
-  const saved = (S.vpn && S.vpn.saved) || [];
+  const summary = S.vpn.summary || {};
+  const view = S.vpnList;
+  const saved = S.vpn.saved || [];
   $('#vpn-stats').innerHTML = `
-    <div class="stat"><b>${sum.total != null ? sum.total : (list.total || 0)}</b><span>узлов</span></div>
-    <div class="stat"><b>${sum.usable != null ? sum.usable : 0}</b><span>рабочих</span></div>
-    <div class="stat"><b>${saved.length}</b><span>своих</span></div>`;
+    <div class="stat"><strong>${summary.total ?? (view.total || 0)}</strong><span>Все узлы</span></div>
+    <div class="stat stat-good"><strong>${summary.usable ?? 0}</strong><span>Рабочие</span></div>
+    <div class="stat"><strong>${saved.length}</strong><span>Сохранённые</span></div>`;
+  const resultCount = $('#vpn-results');
+  resultCount.textContent = S.vpnLoading ? 'Загрузка…' : `Найдено: ${view.total || 0}`;
+  if (S.vpnLoading) return;
 
   const box = $('#nodes');
-  box.innerHTML = '';
-  const nodes = list.nodes || [];
+  box.replaceChildren();
+  const nodes = view.nodes || [];
   if (!nodes.length) {
-    box.innerHTML = '<div class="empty">Узлов нет. Добавь подписку.</div>';
+    const empty = document.createElement('p');
+    empty.className = 'empty muted';
+    empty.textContent = S.vpnQuery || S.vpnUsable
+      ? 'Подходящих узлов нет. Попробуй изменить фильтры.'
+      : 'Добавь подписку, чтобы получить список узлов.';
+    box.appendChild(empty);
   }
-  nodes.forEach((n) => {
-    const st = nodeStatus(n);
-    const el = document.createElement('div');
-    el.className = 'node';
-    el.innerHTML = `
-      <span class="dot ${st.dot}"></span>
+  for (const node of nodes) {
+    const state = nodeStatus(node);
+    const card = document.createElement('article');
+    card.className = 'node';
+    card.innerHTML = `
+      <span class="dot ${state.dot}" aria-hidden="true"></span>
       <div class="node-main">
-        <div class="node-name">${esc(n.name)}</div>
-        <div class="node-sub">${esc(n.protocol || '')} · ${esc(n.address || '')} · ${st.text}</div>
+        <h3 class="node-name">${esc(node.name)}</h3>
+        <div class="node-sub">${esc([node.protocol, node.address, state.text].filter(Boolean).join(' · '))}</div>
       </div>
-      <span class="node-lat">${pingText(n)}</span>
-      ${n.usable ? '<button class="icon" data-act="use">✓</button>' : ''}`;
-    $$('button', el).forEach((b) => {
-      b.onclick = async () => {
-        try {
-          await api('vpn_use', { key: n.key });
-          good('Узел применён');
-        } catch (e) { fail(e); }
-      };
-    });
-    box.appendChild(el);
-  });
+      <span class="node-lat">${esc(pingText(node))}</span>
+      ${node.usable ? '<button type="button" class="btn btn-sm" data-apply>Назначить</button>' : ''}`;
+    $('[data-apply]', card)?.addEventListener('click', () => applyNode(node));
+    box.appendChild(card);
+  }
 
-  const pages = list.pages || 1;
-  const page = list.page || 1;
+  const pages = view.pages || 1;
+  const page = view.page || 1;
   const pager = $('#vpn-pager');
-  pager.innerHTML = '';
+  pager.replaceChildren();
   if (pages > 1) {
-    pager.innerHTML = `<button id="pv">←</button><span>${page} / ${pages}</span><button id="nx">→</button>`;
-    const go = (target) => {
-      const next = Math.max(1, Math.min(pages, target));
-      if (next === page) return;
-      S.vpnPage = next;
-      loadVpn().then(() => {
-        const top = $('#nodes');
-        if (top) top.scrollIntoView({ block: 'start', behavior: 'smooth' });
-      });
-    };
-    $('#pv', pager).onclick = () => go(page - 1);
-    $('#nx', pager).onclick = () => go(page + 1);
+    const counter = document.createElement('span');
+    counter.textContent = page + ' из ' + pages;
+    const previous = pagerButton('←', 'Предыдущая страница', page - 1, page === 1);
+    const next = pagerButton('→', 'Следующая страница', page + 1, page === pages);
+    pager.append(previous, counter, next);
   }
   fillProxySelect();
 }
 
-async function loadVpn() {
+function pagerButton(symbol, title, page, disabled) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'icon';
+  button.textContent = symbol;
+  button.setAttribute('aria-label', title);
+  button.disabled = disabled;
+  button.onclick = async () => {
+    S.vpnPage = page;
+    if (await loadVpn()) $('#nodes').scrollIntoView({ block: 'nearest' });
+  };
+  return button;
+}
+
+async function applyNode(node) {
+  const project = currentProject();
+  const ids = [...S.picked];
+  if (!ids.length) {
+    showView('accounts');
+    setSelectMode(true);
+    toast('Выбери аккаунты, затем вернись к списку прокси.');
+    return;
+  }
+  const confirmed = await choose('Назначить ' + node.name + '?', [{
+    label: `Применить к выбранным аккаунтам (${ids.length})`, value: true,
+  }]);
+  if (!confirmed) return;
   try {
-    const r = await api('vpn_status', {
-      page: S.vpnPage,
-      per_page: 24,
-      search: S.vpnQuery,
-      only_usable: S.vpnUsable,
-    });
-    const res = r.result || {};
-    if (res.nodes) {
-      S.vpnList = res;
-      S.vpnLoaded = true;
-    }
-    renderVpn();
-  } catch (e) {
-    fail(e);
+    checkProject(project);
+    const { result } = await api('proxy_many', { ids, node: node.key });
+    good(`Поставлено в очередь: ${result?.count ?? 0}`);
+    refresh(true);
+  } catch (error) {
+    fail(error);
   }
 }
 
-/* ---------- создание ---------- */
+async function loadVpn() {
+  if ($('#app').hidden) return false;
+  const version = ++S.vpnRequest;
+  S.vpnLoading = true;
+  renderVpn();
+  try {
+    const response = await api('vpn_status', {
+      page: S.vpnPage, per_page: 24,
+      search: S.vpnQuery, only_usable: S.vpnUsable,
+    });
+    if (version !== S.vpnRequest) return false;
+    const result = response.result || {};
+    S.vpnList = result;
+    S.vpn.summary = result.summary || {};
+    S.vpn.saved = result.saved || [];
+    S.vpnLoaded = true;
+    S.vpnPage = result.page || 1;
+    return true;
+  } catch (error) {
+    if (version === S.vpnRequest) fail(error);
+    return false;
+  } finally {
+    if (version === S.vpnRequest) {
+      S.vpnLoading = false;
+      renderVpn();
+    }
+  }
+}
 
-async function onCreate(ev) {
-  ev.preventDefault();
+function updateCreateMode() {
+  const multiple = Number($('#c-count').value) > 1;
+  $('#c-nick').disabled = multiple;
+  $('#create-hint').textContent = multiple
+    ? 'Для группы ники будут сгенерированы автоматически.'
+    : 'Для одного аккаунта можно указать собственный ник.';
+  $('#c-go').textContent = multiple ? 'Создать аккаунты' : 'Создать аккаунт';
+}
+
+async function onCreate(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
   const server = $('#c-server').value;
-  if (!server) return toast('Нет сервера', 'bad');
-  const count = Math.max(1, Math.min(50, Number($('#c-count').value) || 1));
+  if (!server) return toast('В списке нет серверов', 'bad');
+  const count = Number($('#c-count').value);
+  if (!Number.isInteger(count) || count < 1 || count > 50) return toast('Укажи от 1 до 50 аккаунтов', 'bad');
   const proxy = $('#c-proxy').value;
-  const body = {
-    server,
-    count,
-    password: $('#c-pass').value.trim(),
-    task: $('#c-task').value,
-  };
+  const project = currentProject();
+  const body = { server, password: $('#c-pass').value.trim(), task: $('#c-task').value };
   if (proxy.startsWith('node:')) body.node = proxy.slice(5);
   else if (proxy) body.proxy = proxy;
+  const button = $('#c-go');
+  button.disabled = true;
+  button.textContent = 'Создаю…';
 
-  const btn = $('#c-go');
-  btn.disabled = true;
-  btn.textContent = 'Создаю…';
   try {
-    if (count > 1) await api('add_many', { ...body, count });
-    else await api('add', { ...body, nickname: $('#c-nick').value.trim() });
-    good(count > 1 ? `Создаю ${count}` : 'Аккаунт создан');
-    $('#c-nick').value = '';
-    refresh();
-  } catch (e) {
-    fail(e);
+    checkProject(project);
+    const { result } = count > 1
+      ? await api('add_many', { ...body, count })
+      : await api('add', { ...body, nickname: $('#c-nick').value.trim() });
+    const created = count > 1 ? result?.count ?? 0 : (result?.id ? 1 : 0);
+    if (!created) throw new Error('Создать аккаунты не удалось');
+    good(count > 1 ? `Создано аккаунтов: ${created} из ${count}` : 'Аккаунт добавлен');
+    form.reset();
+    resetFilters();
+    setSelectMode(false);
+    showView('accounts');
+    await refresh(true);
+  } catch (error) {
+    fail(error);
   } finally {
-    btn.disabled = false;
-    btn.textContent = 'Создать';
+    button.disabled = false;
+    updateCreateMode();
   }
 }
 
-/* ---------- настройки ---------- */
-
-async function onSettings(ev) {
-  ev.preventDefault();
+async function onSettings(event) {
+  event.preventDefault();
+  const button = $('button[type=submit]', event.currentTarget);
+  button.disabled = true;
   try {
-    const r = await api('settings', {
-      base_password: $('#s-pass').value.trim(),
-      default_task: $('#s-task').value,
+    const response = await api('settings', {
+      base_password: $('#s-pass').value.trim(), default_task: $('#s-task').value,
     });
-    const res = r.result || {};
-    if (res.base_password) $('#s-pass').value = res.base_password;
-    good('Сохранено');
-  } catch (e) {
-    fail(e);
+    if (response.result?.base_password) $('#s-pass').value = response.result.base_password;
+    good('Настройки сохранены');
+  } catch (error) {
+    fail(error);
+  } finally {
+    button.disabled = false;
   }
 }
 
 async function loadSettings() {
   try {
-    const r = await api('settings', {});
-    const res = r.result || {};
-    if (res.base_password) $('#s-pass').value = res.base_password;
-    if (res.default_task) $('#s-task').value = res.default_task;
-  } catch (e) {}
+    const response = await api('settings');
+    const result = response.result || {};
+    if (S.view !== 'more') return;
+    if (result.base_password && document.activeElement !== $('#s-pass')) $('#s-pass').value = result.base_password;
+    if (result.default_task && document.activeElement !== $('#s-task')) $('#s-task').value = result.default_task;
+  } catch (error) {
+    fail(error);
+  }
 }
-
-/* ---------- навигация ---------- */
 
 function showView(name) {
-  $$('.view').forEach((v) => { v.hidden = v.dataset.view !== name; });
-  $$('.dock-btn').forEach((b) => b.classList.toggle('on', b.dataset.view === name));
-  if (name === 'proxy') loadVpn();
-  if (name === 'more') loadSettings();
+  if (!Object.hasOwn(VIEW_NAMES, name)) return;
+  const changed = S.view !== name;
+  S.view = name;
+  for (const view of $$('.view')) view.hidden = view.dataset.view !== name;
+  for (const button of $$('.dock-btn')) {
+    const selected = button.dataset.view === name;
+    button.classList.toggle('on', selected);
+    if (selected) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  }
+  $('#bar-section').textContent = VIEW_NAMES[name];
+  renderBulk();
+  if (changed) {
+    window.scrollTo({ top: 0 });
+    if (name === 'accounts') renderBots();
+    if (name === 'proxy') loadVpn();
+    if (name === 'more') loadSettings();
+  }
 }
 
-/* ---------- привязки ---------- */
-
 function wire() {
-  $('#login-form').onsubmit = doKey;
+  $('#gate-telegram').onclick = doTelegram;
+  $('#login-form').onsubmit = event => doLogin(event, 'login');
+  $('#key-form').onsubmit = event => doLogin(event, 'key');
 
-  $$('.dock-btn').forEach((b) => {
-    b.onclick = () => showView(b.dataset.view);
-  });
+  for (const button of $$('.dock-btn')) button.onclick = () => showView(button.dataset.view);
+  for (const button of $$('[data-open-view]')) button.onclick = () => showView(button.dataset.openView);
+  $('#btn-refresh').onclick = async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      if (await refresh()) {
+        if (S.view === 'proxy') await loadVpn();
+        good('Данные обновлены');
+      } else {
+        toast('Сейчас нет свежих данных', 'bad');
+      }
+    } finally { button.disabled = false; }
+  };
 
-  $('#btn-refresh').onclick = () => { refresh(); toast('Обновлено'); };
+  const stats = [
+    ['all', 'Аккаунты', ''], ['online', 'В игре', 'stat-good'],
+    ['connecting', 'Подключаются', 'stat-warn'], ['issues', 'Требуют внимания', 'stat-bad'],
+  ];
+  for (const [filter, label, style] of stats) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'stat ' + style;
+    button.dataset.stat = filter;
+    button.innerHTML = `<strong>—</strong><span>${label}</span>`;
+    button.onclick = () => applyFilter(filter);
+    $('#stat-row').appendChild(button);
+  }
 
-  $('#q').oninput = (e) => { S.query = e.target.value; renderBots(); };
-
-  $$('#filters .chip').forEach((c) => {
-    c.onclick = () => {
-      S.filter = c.dataset.filter;
-      $$('#filters .chip').forEach((x) => x.classList.toggle('on', x === c));
-      renderBots();
-    };
-  });
-
-  $('#btn-select').onclick = () => {
-    S.selectMode = !S.selectMode;
-    if (!S.selectMode) S.picked.clear();
-    $('#btn-select').classList.toggle('on', S.selectMode);
-    $('#btn-select').textContent = S.selectMode ? 'Готово' : 'Выбрать';
+  $('#q').oninput = event => { S.query = event.target.value.trim(); renderBots(); renderBulk(); };
+  $('#server-filter').onchange = event => { S.serverFilter = event.target.value; renderBots(); renderBulk(); };
+  $('#sort-bots').onchange = event => { S.sort = event.target.value; renderBots(); };
+  for (const chip of $$('#filters [data-filter]')) chip.onclick = () => applyFilter(chip.dataset.filter);
+  $('#only-favorites').onclick = event => {
+    S.onlyFavorites = !S.onlyFavorites;
+    event.currentTarget.classList.toggle('on', S.onlyFavorites);
+    event.currentTarget.setAttribute('aria-pressed', String(S.onlyFavorites));
     renderBots();
     renderBulk();
   };
-
-  $('#bulk-x').onclick = () => {
+  $('#btn-select').onclick = () => setSelectMode(!S.selectMode);
+  $('#bulk-x').onclick = () => setSelectMode(false);
+  $('#pick-visible').onclick = () => {
+    for (const bot of visibleBots()) S.picked.add(bot.id);
+    renderBots();
+    renderBulk();
+  };
+  $('#pick-clear').onclick = () => {
     S.picked.clear();
     renderBots();
     renderBulk();
   };
-
-  $$('[data-bulk]').forEach((b) => {
-    b.onclick = () => bulk(b.dataset.bulk);
-  });
-
-  $('#vpn-q').oninput = (e) => { S.vpnQuery = e.target.value; S.vpnPage = 1; };
-  $('#vpn-q').onchange = () => loadVpn();
-  $('#vpn-refresh').onclick = async () => {
-    // Проверка идёт в фоне: подъём моста под каждый узел занимает минуты.
-    // Поэтому не ждём ответа с готовым списком, а подтягиваем его пару раз.
-    const btn = $('#vpn-refresh');
-    btn.disabled = true;
-    try {
-      await api('vpn_refresh', {});
-      good('Проверяю узлы — это займёт минуту');
-      loadVpn();
-      setTimeout(() => { loadVpn(); refresh(); }, 12000);
-      setTimeout(() => { loadVpn(); refresh(); btn.disabled = false; }, 35000);
-    } catch (e) {
-      btn.disabled = false;
-      fail(e);
-    }
+  for (const button of $$('[data-bulk]')) button.onclick = () => bulk(button.dataset.bulk);
+  $('#bulk-menu').onclick = async () => {
+    const action = await choose('Действия для выбранных', [
+      { label: 'Обновить статистику', value: 'stats' },
+      { label: 'Отправить в мир', value: 'real_world' },
+      { label: 'Установить цель по уровню', value: 'goal_many' },
+      { label: 'Удалить аккаунты', value: 'delete_many' },
+    ]);
+    if (action) bulk(action);
   };
-  $('#vpn-usable').onclick = (e) => {
-    S.vpnUsable = !S.vpnUsable;
-    e.target.classList.toggle('on', S.vpnUsable);
+
+  let searchTimer;
+  $('#vpn-q').oninput = event => {
+    S.vpnQuery = event.target.value.trim();
     S.vpnPage = 1;
+    S.vpnRequest++;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(loadVpn, 260);
+  };
+  $('#vpn-usable').onclick = event => {
+    S.vpnUsable = !S.vpnUsable;
+    event.currentTarget.classList.toggle('on', S.vpnUsable);
+    event.currentTarget.setAttribute('aria-pressed', String(S.vpnUsable));
+    S.vpnPage = 1;
+    clearTimeout(searchTimer);
     loadVpn();
   };
-  $('#vpn-sub').onclick = async () => {
-    const f = await askForm('Новая подписка', [
-      { name: 'name', label: 'Название', value: 'подписка' },
-      { name: 'url', label: 'Ссылка на подписку', placeholder: 'https://…' },
-    ]);
-    if (!f || !f.url) return;
+  $('#vpn-refresh').onclick = async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
     try {
-      await api('vpn_sub_add', { name: f.name, url: f.url });
-      good('Подписка добавлена');
-      loadVpn();
-    } catch (e) { fail(e); }
+      await api('vpn_refresh');
+      good('Узлы поставлены на проверку');
+      await loadVpn();
+      setTimeout(() => { if (S.view === 'proxy') loadVpn(); }, 12000);
+      setTimeout(() => {
+        if (S.view === 'proxy') loadVpn();
+        button.disabled = false;
+      }, 35000);
+    } catch (error) {
+      button.disabled = false;
+      fail(error);
+    }
+  };
+  $('#vpn-sub').onclick = async () => {
+    const form = await askForm('Новая подписка', [
+      { name: 'name', label: 'Название', value: 'Подписка' },
+      { name: 'url', label: 'Ссылка на подписку', placeholder: 'https://…', type: 'url' },
+    ]);
+    if (!form) return;
+    try {
+      const { result } = await api('vpn_sub_add', { name: form.name, url: form.url });
+      good(`Подписка добавлена. Узлов: ${result?.nodes ?? 0}`);
+      S.vpnPage = 1;
+      await loadVpn();
+    } catch (error) {
+      fail(error);
+    }
   };
 
+  $('#c-count').oninput = updateCreateMode;
   $('#create-form').onsubmit = onCreate;
   $('#settings-form').onsubmit = onSettings;
   $('#p-go').onclick = onSwitchProject;
-
   $('#btn-logout').onclick = async () => {
-    try { await api('logout', {}); } catch (e) {}
-    location.reload();
+    try {
+      await api('logout');
+      await showGate();
+    } catch (error) { fail(error); }
   };
 
-  $('#sheet-wrap').onclick = (e) => {
-    if (e.target.id === 'sheet-wrap') closeSheet();
-  };
+  const dialog = $('#sheet-wrap');
+  dialog.addEventListener('cancel', event => { event.preventDefault(); closeSheet(); });
+  dialog.addEventListener('click', event => { if (event.target === dialog) closeSheet(); });
 
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) refresh();
+    if (!document.hidden && !$('#app').hidden) refresh();
   });
 }
 

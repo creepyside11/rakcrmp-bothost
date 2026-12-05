@@ -1,9 +1,10 @@
 'use strict';
 const $=id=>document.getElementById(id);
 let active='', timer=null, windowToken='', chatSignature='',busy=false;
+let sessionToken = null;
 const strip=s=>String(s??'').replace(/\{[0-9a-fA-F]{6}\}/g,'');
 function toast(msg){$('toast').textContent=msg;$('toast').classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>$('toast').classList.remove('show'),3500)}
-async function api(path,data){const opt={credentials:'same-origin'};if(data!==undefined){opt.method='POST';opt.headers={'Content-Type':'application/json'};opt.body=JSON.stringify(data)}const r=await fetch('/api/'+path,opt);let body;try{body=await r.json()}catch{throw Error('Неверный ответ панели')}if(!r.ok)throw Error(body.error||'Ошибка панели');return body.result??body}
+async function api(path,data){const opt={credentials:'same-origin',headers:{}};if(sessionToken)opt.headers['X-Rak-Token']=sessionToken;if(data!==undefined){opt.method='POST';opt.headers['Content-Type']='application/json';opt.body=JSON.stringify(data)}const r=await fetch('/api/'+path,opt);let body;try{body=await r.json()}catch{throw Error('Неверный ответ панели')}if(!r.ok)throw Error(body.error||'Ошибка панели');return body.result??body}
 async function loadAccounts(){const state=await api('state');$('bridge').textContent=state.live?'Мост подключён':'Мост не отвечает';const select=$('account'),old=select.value;select.replaceChildren();const blank=document.createElement('option');blank.value='';blank.textContent='Выбери аккаунт';select.append(blank);for(const b of state.bots||[]){const o=document.createElement('option');o.value=String(b.id);o.textContent=`#${b.id} · ${b.nickname||'Аккаунт'} · ${b.server||''}`;select.append(o)}if([...select.options].some(o=>o.value===old))select.value=old}
 function node(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e}
 async function answer(data){if(!active||!windowToken)return;try{await api('manual_answer',{id:Number(active),token:windowToken,...data});windowToken='';await poll()}catch(e){toast(e.message);await poll()}}
@@ -14,9 +15,30 @@ $('login').onsubmit=async e=>{e.preventDefault();$('login-error').textContent=''
 async function enter(){$('gate').hidden=true;$('app').hidden=false;await loadAccounts();if(!timer)timer=setInterval(poll,1800)}
 $('refresh').onclick=()=>loadAccounts().catch(e=>toast(e.message));
 $('logout').onclick=async()=>{await api('logout',{});location.reload()};
-$('account').onchange=e=>{active=e.target.value;windowToken=null;chatSignature='';$('window').replaceChildren();renderWindow(null);if(active)poll()};
+$('account').onchange=e=>{active=e.target.value;windowToken=null;chatSignature='';$('window').replaceChildren();renderWindow(null);renderChat([]);$('state').textContent='Не подключено';if(active)poll()};
 $('start').onclick=async()=>{if(!active)return toast('Выбери аккаунт');try{await api('manual_start',{id:Number(active)});toast('Ручное подключение запущено');poll()}catch(e){toast(e.message)}};
 $('stop').onclick=async()=>{if(!active)return toast('Выбери аккаунт');try{await api('manual_stop',{id:Number(active)});toast('Аккаунт остановлен');poll()}catch(e){toast(e.message)}};
 $('send').onsubmit=async e=>{e.preventDefault();if(!active)return toast('Выбери аккаунт');const text=$('message').value;if(!text.trim())return;try{await api('manual_chat',{id:Number(active),text});$('message').value='';poll()}catch(err){toast(err.message)}};
 $('add').onsubmit=async e=>{e.preventDefault();try{const b=await api('add',{server:$('server').value,nickname:$('nickname').value,password:$('game-password').value,task:'stop'});$('game-password').value='';toast('Аккаунт добавлен');await loadAccounts();$('account').value=String(b.id);$('account').dispatchEvent(new Event('change'))}catch(err){toast(err.message)}};
-(async()=>{try{if((await api('session')).authed)await enter()}catch(e){$('login-error').textContent='Не удалось связаться с панелью'}})();
+
+async function restoreSession() {
+  const telegram = window.Telegram?.WebApp;
+  try {
+    const session = await api('session');
+    if (session.authed) return enter();
+    if (telegram?.initData) {
+      telegram.ready();
+      const result = await api('tg', { initData: telegram.initData });
+      sessionToken = result.token;
+      return enter();
+    }
+    $('login').hidden = !session.password_login;
+    $('manual-gate-hint').textContent = session.password_login
+      ? 'Вход в панель управления.'
+      : 'Открой панель кнопкой «Открыть панель» в Telegram-боте.';
+  } catch (error) {
+    $('manual-gate-hint').textContent = 'Для входа открой RakCRMP из Telegram.';
+    $('login-error').textContent = error.message;
+  }
+}
+restoreSession();

@@ -76,6 +76,7 @@ CONTENT_TYPES = {
     ".js": "application/javascript; charset=utf-8",
     ".svg": "image/svg+xml",
     ".png": "image/png",
+    ".webp": "image/webp",
     ".ico": "image/x-icon",
     ".webmanifest": "application/manifest+json",
 }
@@ -212,9 +213,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", CONTENT_TYPES.get(ext, "application/octet-stream"))
         self.send_header("Content-Length", str(len(body)))
-        # index.html не кэшируем: после обновления панели нужен свежий файл.
-        if rel != "index.html":
-            self.send_header("Cache-Control", "public, max-age=300")
+        # HTML и его версии JS/CSS должны обновляться вместе после деплоя.
+        self.send_header("Cache-Control", "no-cache" if ext == ".html" else "public, max-age=300")
         self.end_headers()
         self.wfile.write(body)
 
@@ -237,8 +237,11 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"ok": ready}, 200 if ready else 503)
             return
         if path == "/api/session":
-            self._json({"authed": self._authed(),
-                        "login": self.app.auth.login if self._authed() else None})
+            authed = self._authed()
+            self._json({"authed": authed,
+                        "login": self.app.auth.login if authed else None,
+                        "password_login": self.app.password_login,
+                        "key_login": not self.app.hosted})
             return
         if path == "/api/state":
             if not self._authed():
@@ -341,7 +344,7 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/logout":
-            self.app.auth.end_session(self._cookie("rakcrmp_session"))
+            self.app.auth.end_session(self._token())
             self._json({"ok": True}, cookies=[
                 "rakcrmp_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"])
             return
