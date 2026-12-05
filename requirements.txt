@@ -1,0 +1,7 @@
+pyTelegramBotAPI>=4.31,<5
+requests>=2.31
+urllib3>=2.0
+certifi
+cryptography>=41
+openai>=1.30,<3
+python-dotenv>=1,<2
