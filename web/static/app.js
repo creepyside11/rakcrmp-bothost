@@ -469,6 +469,7 @@ function setLive(mode) {
   badge.classList.toggle('dead', mode === 'offline');
   badge.classList.toggle('stale', mode === 'stale');
   $('em', badge).textContent = { live: 'На связи', stale: 'Снимок', offline: 'Нет связи' }[mode];
+  $('#vpn-account-snapshot').hidden = !S.stateReady || mode === 'live';
   const updated = $('#last-update');
   if (S.stateAt) {
     updated.dateTime = S.stateAt.toISOString();
@@ -1064,12 +1065,26 @@ function pingText(n) {
 function nodeStatus(n) {
   const st = String(n.status || '');
   if (n.usable || st === 'ok') return { dot: 'online', text: 'рабочий' };
+  if (st === 'unknown') return { dot: '', text: 'не проверен' };
   if (st === 'banned') return { dot: 'bad', text: 'забанен' };
   if (st === 'needs_client') return { dot: 'work', text: 'нужен клиент' };
   if (st === 'no_udp') return { dot: 'work', text: 'не пускает' };
   if (st === 'no_game') return { dot: 'work', text: 'игра не отвечает' };
   if (n.alive) return { dot: 'work', text: 'не пускает' };
   return { dot: 'bad', text: 'мёртвый' };
+}
+
+function countProxyAccounts(bots) {
+  const counts = new Map();
+  for (const bot of bots) {
+    const key = bot.proxy_node || bot.proxy_key;
+    if (!key) continue;
+    const usage = counts.get(key) || { online: 0, offline: 0 };
+    if (statusKind(bot) === 'game') usage.online++;
+    else usage.offline++;
+    counts.set(key, usage);
+  }
+  return counts;
 }
 
 function renderVpn() {
@@ -1087,6 +1102,7 @@ function renderVpn() {
   const box = $('#nodes');
   box.replaceChildren();
   const nodes = view.nodes || [];
+  const accountsByNode = countProxyAccounts(S.bots);
   if (!nodes.length) {
     const empty = document.createElement('p');
     empty.className = 'empty muted';
@@ -1097,12 +1113,21 @@ function renderVpn() {
   }
   for (const node of nodes) {
     const state = nodeStatus(node);
+    const usage = accountsByNode.get(node.key);
+    const online = S.stateReady ? usage?.online ?? 0 : '—';
+    const offline = S.stateReady ? usage?.offline ?? 0 : '—';
     const card = document.createElement('article');
     card.className = 'node';
     card.innerHTML = `
       <span class="dot ${state.dot}" aria-hidden="true"></span>
       <div class="node-main">
-        <h3 class="node-name">${esc(node.name)}</h3>
+        <div class="node-heading">
+          <h3 class="node-name">${esc(node.name)}</h3>
+          <span class="node-accounts"><span aria-hidden="true">|</span>
+            <span class="node-online">${online} онлайн</span><span aria-hidden="true">|</span>
+            <span class="node-offline">${offline} офлайн</span>
+          </span>
+        </div>
         <div class="node-sub">${esc([node.protocol, node.address, state.text].filter(Boolean).join(' · '))}</div>
       </div>
       <span class="node-lat">${esc(pingText(node))}</span>

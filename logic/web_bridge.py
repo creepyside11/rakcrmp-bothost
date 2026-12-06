@@ -711,6 +711,7 @@ class WebBridge:
 
     def _bots_payload(self) -> list:
         from logic import stats as stats_mod
+        from logic.vpn_sub import parse_link
 
         bots = []
         for bot in list(self.manager.bots.values()):
@@ -734,6 +735,10 @@ class WebBridge:
                 }
             except Exception:
                 lvl = {}
+            proxy = getattr(bot, "proxy", "") or ""
+            proxy_node = getattr(bot, "proxy_node", "") or ""
+            # Старые записи могут хранить только URL прокси.
+            legacy_proxy = parse_link(proxy) if proxy and not proxy_node else None
             bots.append({
                 "id": bot.bot_id,
                 "nickname": bot.nickname,
@@ -749,8 +754,9 @@ class WebBridge:
                 "stats_updated_at": level["stats_updated_at"],
                 "money": getattr(bot, "money", 0),
                 "task": task or bot.default_task_name or "нет",
-                "proxy": getattr(bot, "proxy", "") or "",
-                "proxy_node": getattr(bot, "proxy_node", "") or "",
+                "proxy": proxy,
+                "proxy_node": proxy_node,
+                "proxy_key": proxy_node or (legacy_proxy.key if legacy_proxy else ""),
                 "position": list(pos) if pos else None,
                 "lvl": lvl,
                 "logs": list(getattr(bot, "account_tail", ()))[-8:],
@@ -770,12 +776,31 @@ class WebBridge:
         if pool is None:
             return {"available": False, "nodes": [], "summary": {},
                     "page": 1, "pages": 0, "total": 0}
+        from logic.vpn_probe import ProbeResult
+        from logic.vpn_sub import parse_link
+
         nodes = []
         summary = {}
         try:
             statuses = pool.statuses()
         except Exception:
             statuses = []
+        # Назначенные и сохранённые вручную прокси видны до первой проверки.
+        manual = list(getattr(pool, "manual", None) or [])
+        endpoints = {str(item.get("proxy") or ""): str(item.get("name") or "") for item in manual}
+        for bot in list(getattr(self.manager, "bots", {}).values()):
+            proxy = getattr(bot, "proxy", "")
+            if proxy and not getattr(bot, "proxy_node", ""):
+                endpoints.setdefault(proxy, "")
+        checked = {res.node.key for res in statuses}
+        unchecked = []
+        for url, name in endpoints.items():
+            node = parse_link(url)
+            if node and node.key not in checked:
+                node.name = name or node.name
+                unchecked.append(ProbeResult(node=node))
+                checked.add(node.key)
+        statuses = [*statuses, *unchecked]
         # Поиск и фильтр применяются до нарезки на страницы: иначе поиск
         # искал бы только внутри открытой страницы и «не находил» узлы,
         # которые на других страницах.
@@ -813,6 +838,7 @@ class WebBridge:
             })
         try:
             summary = pool.summary()
+            summary["total"] = summary.get("total", 0) + len(unchecked)
         except Exception:
             summary = {
                 "total": len(nodes),
@@ -821,7 +847,7 @@ class WebBridge:
         # Сохранённые вручную прокси: панель строит из них выпадашку
         # «применить к выбранным», чтобы не вводить строку каждый раз.
         saved = []
-        for item in (getattr(pool, "manual", None) or []):
+        for item in manual:
             try:
                 saved.append({
                     "name": str(item.get("name") or ""),
