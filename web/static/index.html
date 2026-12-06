@@ -3,20 +3,20 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#101412">
+  <meta name="theme-color" content="#111113">
   <meta name="color-scheme" content="dark">
   <title>RakCRMP</title>
-  <link rel="icon" href="/logo.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/style.css?v=neonav-6">
+  <link rel="icon" href="/art/rakcrmp.webp" type="image/webp">
+  <link rel="stylesheet" href="/style.css?v=garage-3">
   <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
-  <script src="/app.js?v=neonav-6" defer></script>
+  <script src="/app.js?v=garage-3" defer></script>
 </head>
 <body>
   <div id="gate" class="gate">
     <article class="gate-card">
       <div class="gate-art" aria-hidden="true"></div>
       <div class="gate-content">
-        <span class="brand-mark" aria-hidden="true">R</span>
+        <img class="brand-mark" src="/art/rakcrmp.webp" alt="" width="44" height="44">
         <h1>RakCRMP</h1>
         <p id="gate-sub" class="gate-sub" role="status">Проверяю вход…</p>
         <button id="gate-telegram" type="button" class="btn btn-solid btn-block" hidden>Войти через Telegram</button>
@@ -37,7 +37,7 @@
   <div id="app" class="app" hidden>
     <aside class="rail">
       <button class="brand" type="button" data-open-view="accounts" aria-label="RakCRMP — аккаунты">
-        <span class="brand-mark" aria-hidden="true">R</span>
+        <img class="brand-mark" src="/art/rakcrmp.webp" alt="" width="44" height="44">
         <strong>RakCRMP</strong>
       </button>
       <nav class="rail-nav" aria-label="Разделы">
@@ -50,7 +50,7 @@
     </aside>
 
     <header class="bar">
-      <button type="button" class="mobile-brand" data-open-view="accounts"><span class="brand-mark" aria-hidden="true">R</span><strong>RakCRMP</strong></button>
+      <button type="button" class="mobile-brand" data-open-view="accounts"><img class="brand-mark" src="/art/rakcrmp.webp" alt="" width="44" height="44"><strong>RakCRMP</strong></button>
       <span class="bar-section" id="bar-section">Аккаунты</span>
       <div class="bar-r">
         <span class="live" id="live"><i></i><em>Проверка связи</em></span>
@@ -64,8 +64,8 @@
         <div class="fleet-overview">
           <div class="hero hero-command">
             <div class="hero-content">
-              <span class="project-label" id="hero-project">Игровой проект</span>
-              <h1 id="accounts-title">Парк ботов</h1>
+
+              <h1 id="accounts-title">Мои аккаунты</h1>
               <div class="hero-actions">
                 <button type="button" class="btn btn-solid" data-open-view="create"><span aria-hidden="true">＋</span> Добавить аккаунт</button>
                 <a class="btn hero-link" href="/manual.html"><span class="nav-glyph glyph-console" aria-hidden="true"></span>Вручную</a>
@@ -74,7 +74,7 @@
           </div>
           <section class="fleet-summary" aria-labelledby="summary-title">
             <div class="summary-head">
-              <h2 id="summary-title">Состояние парка</h2>
+              <h2 id="summary-title">Статусы аккаунтов</h2>
               <time id="last-update" title="Последнее обновление данных">—</time>
             </div>
             <div class="stat-row" id="stat-row"></div>
@@ -83,11 +83,13 @@
 
         <div class="list-controls">
           <div class="section-top">
-            <div><h2>Аккаунты</h2><p id="bots-count" class="muted" aria-live="polite"></p></div>
-            <button type="button" class="btn" id="btn-select" aria-pressed="false">Выбрать</button>
+            <div><h2>Список</h2><p id="bots-count" class="muted" aria-live="polite"></p></div>
+            <div class="list-mode"><button type="button" class="btn" id="compact-mode" aria-pressed="false" title="Компактный список">Списком</button>
+              <button type="button" class="btn" id="btn-select" aria-pressed="false">Выбрать</button></div>
           </div>
           <div class="list-tools account-tools">
-            <label class="search-wrap"><span class="search-mark" aria-hidden="true"></span><input id="q" type="search" aria-label="Поиск аккаунтов по нику, серверу и задаче" placeholder="Поиск" autocomplete="off"></label>
+            <label class="search-wrap"><span class="search-mark" aria-hidden="true"></span><input id="q" type="search" aria-label="Поиск аккаунтов по нику, серверу и задаче" placeholder="Найти аккаунт" autocomplete="off"></label>
+            <label class="server-quick"><select id="server-filter" aria-label="Сервер аккаунтов"><option value="">Все серверы</option></select></label>
             <button type="button" class="btn filter-toggle" id="filter-toggle" aria-expanded="false" aria-controls="account-filters"><span class="nav-glyph glyph-settings" aria-hidden="true"></span> Фильтры <span id="filter-count" class="filter-count" hidden></span></button>
             <button type="button" class="icon pin" id="only-favorites" aria-pressed="false" aria-label="Только избранные" title="Только избранные">☆</button>
           </div>
@@ -99,7 +101,7 @@
                 <option value="issues">Ошибки и баны</option>
               </select>
             </label>
-            <label class="fld"><span>Сервер</span><select id="server-filter"><option value="">Все серверы</option></select></label>
+
             <label class="fld"><span>Сортировка</span>
               <select id="sort-bots">
                 <option value="status">По статусу</option><option value="name">По нику</option>

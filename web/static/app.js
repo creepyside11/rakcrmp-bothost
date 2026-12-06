@@ -256,7 +256,7 @@ async function boot() {
   if (TG?.initData) {
     TG.ready();
     TG.expand();
-    try { TG.setHeaderColor('#101412'); } catch {}
+    try { TG.setHeaderColor('#111113'); } catch {}
     return doTelegram();
   }
   return showGate({ resume: true });
@@ -286,7 +286,6 @@ function renderWho() {
   $('#who').textContent = user ? (user.first_name || user.username || '') : '';
   $('#m-tg').textContent = user?.username ? '@' + user.username : (S.authMethod || '—');
   const project = projectTitle();
-  $('#hero-project').textContent = project === '—' ? 'Игровой проект' : project;
   $('#m-project').textContent = project;
   $('#m-servers').textContent = String((S.config?.servers || []).length);
 }
@@ -585,6 +584,7 @@ function renderStats() {
     const key = card.dataset.stat;
     const selected = S.filter === key;
     $('strong', card).textContent = S.stateReady ? counts[key] : '—';
+    card.style.setProperty('--share', S.stateReady && counts.all ? (100 * counts[key] / counts.all) + '%' : '0%');
     card.classList.toggle('on', selected);
     card.setAttribute('aria-pressed', String(selected));
   }
@@ -656,6 +656,11 @@ function renderBots() {
     card.className = 'bot' + (picked ? ' picked' : '');
     card.dataset.botId = id;
     card.dataset.kind = kind;
+    card.style.setProperty('--avatar-hue', String((Number(bot.id) * 47 + 13) % 360));
+    const levelProgress = Number(bot.exp_percent);
+    const hasProgress = bot.exp_percent != null && Number.isFinite(levelProgress);
+    if (hasProgress) card.style.setProperty('--level-progress', Math.min(100, Math.max(0, levelProgress)) + '%');
+    else card.style.removeProperty('--level-progress');
     const title = `<span class="bot-name">${esc(nick)}</span>
       <span class="bot-srv">${esc(bot.server || 'Сервер не задан')} <span class="bot-id">· #${esc(id)}</span></span>`;
     const html = `
@@ -671,7 +676,7 @@ function renderBots() {
         ${note ? `<span class="bot-line" title="${esc(note)}">${esc(note)}</span>` : ''}
       </div>
       <div class="bot-meta">
-        <span>Уровень<b class="num">${esc(bot.level_num ?? '—')}${bot.exp_percent != null ? ' · ' + esc(bot.exp_percent) + '%' : ''}</b></span>
+        <span class="level-cell">Уровень<b class="num">${esc(bot.level_num ?? '—')}${bot.exp_percent != null ? ' · ' + esc(bot.exp_percent) + '%' : ''}</b>${hasProgress ? '<i class="level-track" aria-hidden="true"></i>' : ''}</span>
         <span>Баланс<b class="num">${shortMoney.format(bot.money || 0)}</b></span>
         <span>Задача<b title="${esc(task)}">${esc(task)}</b></span>
       </div>
@@ -1348,6 +1353,17 @@ function wire() {
     const bot = card && S.bots.find(item => String(item.id) === card.dataset.botId);
     if (bot) togglePick(bot.id);
   });
+  const compact = $('#compact-mode');
+  const setCompact = enabled => {
+    $('#bots').classList.toggle('compact', enabled);
+    compact.setAttribute('aria-pressed', String(enabled));
+  };
+  try { setCompact(localStorage.getItem('rakcrmp:compact') === '1'); } catch {}
+  compact.onclick = () => {
+    const enabled = compact.getAttribute('aria-pressed') !== 'true';
+    setCompact(enabled);
+    try { localStorage.setItem('rakcrmp:compact', enabled ? '1' : '0'); } catch {}
+  };
   $('#btn-select').onclick = () => setSelectMode(!S.selectMode);
   $('#bulk-x').onclick = () => setSelectMode(false);
   $('#pick-visible').onclick = () => {
