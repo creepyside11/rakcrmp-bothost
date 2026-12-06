@@ -91,16 +91,34 @@ function openSheet(title, html = '', resolve = null) {
   return sheet;
 }
 
-function choose(title, options) {
+function choose(title, options, { searchable = false, hint = '' } = {}) {
   return new Promise((resolve) => {
-    const sheet = openSheet(title, '', resolve);
+    const sheet = openSheet(title, `${hint ? `<p class="hint">${esc(hint)}</p>` : ''}
+      ${searchable ? '<input type="search" aria-label="Поиск прокси" placeholder="Поиск прокси" data-option-search>' : ''}
+      <div class="sheet-options"></div>`, resolve);
+    const list = $('.sheet-options', sheet);
+    const search = $('[data-option-search]', sheet);
     for (const option of options) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'opt';
       button.innerHTML = `${esc(option.label)}${option.note ? `<small>${esc(option.note)}</small>` : ''}`;
       button.onclick = () => closeSheet(option.value);
-      sheet.appendChild(button);
+      if (search) button.dataset.search = `${option.label} ${option.note || ''}`.toLowerCase();
+      list.appendChild(button);
+    }
+    if (search) {
+      const empty = document.createElement('p');
+      empty.className = 'hint';
+      empty.textContent = 'Прокси не найдены';
+      empty.hidden = true;
+      list.appendChild(empty);
+      search.oninput = () => {
+        const query = search.value.trim().toLowerCase();
+        const buttons = $$('button', list);
+        for (const button of buttons) button.hidden = !button.dataset.search.includes(query);
+        empty.hidden = buttons.some(button => !button.hidden);
+      };
     }
     const cancel = document.createElement('button');
     cancel.type = 'button';
@@ -658,8 +676,9 @@ function renderBots() {
         <span>Задача<b title="${esc(task)}">${esc(task)}</b></span>
       </div>
       ${S.selectMode ? '' : `<div class="bot-acts">
-        <button type="button" class="btn ${running ? 'btn-stop' : 'btn-solid'}" data-act="toggle" ${busy || kind === 'banned' ? 'disabled' : ''}>${busy ? 'Ожидание…' : (running ? 'Стоп' : 'Старт')}</button>
+        <button type="button" class="btn ${running ? 'btn-stop' : 'btn-solid'}" data-act="toggle" ${busy || kind === 'banned' ? 'disabled' : ''}>${busy ? 'Ждём…' : (running ? 'Стоп' : 'Старт')}</button>
         <button type="button" class="btn" data-act="task" ${busy ? 'disabled' : ''}>Задача</button>
+        <button type="button" class="btn ${bot.proxy ? 'on' : ''}" data-act="proxy" title="${esc(botProxyLabel(bot))}" ${busy ? 'disabled' : ''}>Прокси</button>
         <button type="button" class="btn" data-act="logs">Логи</button>
       </div>`}`;
     if (card.renderedMarkup !== html) {
@@ -694,7 +713,7 @@ function showBotDetails(bot) {
       <div class="kv"><span>Задача</span><b>${esc(TASK_NAMES[bot.task] || bot.task || '—')}</b></div>
       <div class="kv"><span>Баланс</span><b>${money.format(bot.money || 0)}</b></div>
       <div class="kv"><span>Координаты</span><b>${esc(position)}</b></div>
-      <div class="kv"><span>Подключение</span><b>${bot.proxy ? 'Через прокси' : 'Напрямую'}</b></div>
+      <div class="kv"><span>Подключение</span><b>${esc(botProxyLabel(bot))}</b></div>
       <div class="kv"><span>Уровень</span><b>${esc(bot.level_num ?? '—')}${showProgress ? ' · ' + esc(progress) + '%' : ''}</b></div>
       ${showProgress ? `<progress value="${Math.max(0, Math.min(100, progress))}" max="100" aria-label="Опыт до следующего уровня"></progress>` : ''}
     </div>
@@ -702,6 +721,7 @@ function showBotDetails(bot) {
       <button type="button" class="btn btn-solid" data-detail="toggle" ${kind === 'banned' ? 'disabled' : ''}>${isRunning(bot) ? 'Остановить' : 'Запустить'}</button>
       <button type="button" class="btn" data-detail="stats">Обновить статистику</button>
       <button type="button" class="btn" data-detail="task">Сменить задачу</button>
+      <button type="button" class="btn" data-detail="proxy">Сменить прокси</button>
       <button type="button" class="btn" data-detail="world">В мир</button>
       <button type="button" class="btn" data-detail="logs">Все логи</button>
       <button type="button" class="btn" data-detail="more">Ещё</button>
@@ -816,10 +836,10 @@ function checkProject(project) {
   }
 }
 
-function proxyOptions() {
-  const saved = S.vpn.saved || [];
-  const nodes = [...new Map([...(S.vpn.nodes || []), ...(S.vpnList.nodes || [])]
-    .map(node => [node.key, node])).values()];
+function proxyOptions(pool = {}) {
+  const saved = pool.saved || S.vpn.saved || [];
+  const cached = [...(S.vpn.nodes || []), ...(S.vpnList.nodes || [])];
+  const nodes = [...new Map((pool.nodes || cached).map(node => [node.key, node])).values()];
   return [
     { label: 'Напрямую, через IP Bothost', value: '' },
     ...saved.map(proxy => ({ label: proxy.name || proxyLabel(proxy.proxy), value: proxy.proxy })),
@@ -827,6 +847,17 @@ function proxyOptions() {
       label: node.name, note: node.address, value: 'node:' + node.key,
     })),
   ];
+}
+
+function selectedProxy(bot) {
+  return bot.proxy_node ? 'node:' + bot.proxy_node : bot.proxy || '';
+}
+
+function botProxyLabel(bot) {
+  const value = selectedProxy(bot);
+  if (!value) return 'Напрямую';
+  return proxyOptions().find(option => option.value === value)?.label ||
+    (bot.proxy_node ? 'VPN из пула' : proxyLabel(bot.proxy));
 }
 
 function proxyLabel(value) {
@@ -865,7 +896,6 @@ async function onBotAction(bot, action) {
     if (action === 'more') {
       const options = [
         { label: 'Перезапустить', value: 'restart' },
-        { label: 'Сменить прокси', value: 'proxy' },
         { label: 'Цель по уровню', value: 'goal' },
         { label: 'Переместить к координатам', value: 'goto' },
         { label: 'Удалить аккаунт', value: 'delete' },
@@ -889,13 +919,21 @@ async function onBotAction(bot, action) {
       return;
     }
     if (action === 'proxy') {
-      const proxy = await choose('Прокси для ' + nick, proxyOptions());
-      if (proxy === null) return;
-      if (proxy.startsWith('node:')) {
-        await execute('proxy_many', { ids: [id], node: proxy.slice(5) }, 'Смена прокси поставлена в очередь');
-      } else {
-        await execute('proxy_bot', { id, proxy: proxy || 'none' }, 'Подключение обновлено');
-      }
+      const { result } = await api('vpn_status', { page: 1, per_page: 250, only_usable: true });
+      checkProject(project);
+      const current = S.bots.find(item => item.id === id && item.nickname === bot.nickname);
+      if (!current) throw new Error('Этот аккаунт уже исчез из списка.');
+      const value = selectedProxy(current);
+      const options = proxyOptions(result).map(option => ({
+        ...option,
+        note: option.value === value ? ['Текущее подключение', option.note].filter(Boolean).join(' · ') : option.note,
+      }));
+      const proxy = await choose('Прокси для ' + nick, options, {
+        searchable: true, hint: 'Текущее подключение: ' + botProxyLabel(current),
+      });
+      if (proxy === null || proxy === value) return;
+      const selection = proxy.startsWith('node:') ? { node: proxy.slice(5) } : { proxy: proxy || 'none' };
+      await execute('proxy_bot', { id, nickname: current.nickname, project, reconnect: true, ...selection }, 'Подключение сохранено');
       return;
     }
     if (action === 'goal') {

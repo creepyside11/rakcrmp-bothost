@@ -493,10 +493,29 @@ class WebBridge:
     def _cmd_proxy_bot(self, args):
         bot_id = int(args["id"])
         proxy = str(args.get("proxy") or "")
-        ok = self.manager.set_bot_proxy(bot_id, proxy)
+        if not args.get("reconnect") and not args.get("node"):
+            if not self.manager.set_bot_proxy(bot_id, proxy):
+                raise ValueError("прокси не годится")
+            return {"id": bot_id, "proxy": proxy}
+
+        project = str(args.get("project") or "")
+        bot = self.manager.bots.get(bot_id)
+        if (bot is None or str(args.get("nickname") or "") != bot.nickname
+                or project != (self._project_payload().get("key") or "")):
+            raise ValueError("Аккаунт или проект изменился. Открой настройки прокси заново.")
+        node_key = str(args.get("node") or "")
+        if node_key:
+            pool = getattr(self.manager, "proxy_pool", None)
+            node = pool.find_node(node_key) if pool else None
+            if node is None or node.key != node_key or pool.is_banned(node_key):
+                raise ValueError("Выбранный узел недоступен")
+            proxy = pool.socks_url_for(node)
+            if not proxy:
+                raise ValueError("Не удалось запустить VPN-узел")
+        ok = self.manager.set_bot_proxy(bot_id, proxy, reconnect=True)
         if not ok:
             raise ValueError("прокси не годится")
-        return {"id": bot_id, "proxy": proxy}
+        return {"id": bot_id}
 
     def _cmd_proxy_all(self, args):
         proxy = str(args.get("proxy") or "")
@@ -731,6 +750,7 @@ class WebBridge:
                 "money": getattr(bot, "money", 0),
                 "task": task or bot.default_task_name or "нет",
                 "proxy": getattr(bot, "proxy", "") or "",
+                "proxy_node": getattr(bot, "proxy_node", "") or "",
                 "position": list(pos) if pos else None,
                 "lvl": lvl,
                 "logs": list(getattr(bot, "account_tail", ()))[-8:],

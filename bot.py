@@ -24,6 +24,7 @@ import threading
 import json
 import re
 from collections import deque
+from contextlib import nullcontext
 
 # resource есть только на Unix. На Windows импорт падал ещё до старта —
 # теперь модуль опционален, а лимит дескрипторов просто не трогаем.
@@ -104,8 +105,8 @@ BAN_ALERT_DEDUPE = 300.0
 # и как долго не трогать одного и того же бота после замены. Без паузы
 # падение всего пула превращалось бы в шторм перезаходов — сервер на
 # такое отвечает блокировкой за частые подключения.
-PROXY_WATCH_INTERVAL = float(os.environ.get("BR_PROXY_WATCH", "120"))
-PROXY_SWAP_COOLDOWN = float(os.environ.get("BR_PROXY_SWAP_COOLDOWN", "300"))
+PROXY_WATCH_INTERVAL = max(10.0, float(os.environ.get("BR_PROXY_WATCH", "45")))
+PROXY_SWAP_COOLDOWN = max(0.0, float(os.environ.get("BR_PROXY_SWAP_COOLDOWN", "120")))
 
 # Пауза между созданием аккаунтов-замен.
 #
@@ -479,6 +480,10 @@ class BotInstance:
         # Ключ узла пула под этим прокси. Нужен, чтобы после перезапуска
         # найти узел заново: порт моста не постоянный.
         self.proxy_node = str(proxy_node or "")
+        self._connection_lock = threading.RLock()
+        self._proxy_recovery_armed = False
+        self._proxy_recovery_blocked = False
+        self._proxy_check_failures = 0
         # Ключ моста, который держит этот бот. Пока он тут лежит, мост
         # занят: уборка пула не гасит его под живой сессией.
         self._bridge_hold = ""
@@ -841,6 +846,7 @@ class BotInstance:
         self.spawned_at = time.time()
         self.spawn_point = tuple(float(v) for v in pos)
         self.status = "В игре (заспавнен)"
+        self._proxy_recovery_blocked = False
         # Позиция на вокзале ещё не значит, что бот в общем мире: если
         # ответный Spawn не ушёл, стрим остаётся пустым. Проверяем один
         # раз за вход, в фоне — вход не должен ждать сорок секунд.
@@ -971,6 +977,9 @@ class BotInstance:
     def setup_session(self):
         self.stopping = False
         self._real_world_checked = False
+        if self.manager and hasattr(self.manager, "_obj_index"):
+            self.manager._obj_index.pop(id(self.session), None)
+            self.manager._obj_index.pop(id(self.api), None)
         self.network = Network(self.host, self.port)
         self.protocol = RakNetProtocol(self.network, security)
         # В ECO-режиме снижаем интервал OnFoot синхронизации для стоячего бота.
@@ -1151,9 +1160,22 @@ class BotInstance:
         return ok, reason
 
     def start(self):
+        with getattr(self, "_connection_lock", nullcontext()):
+            return self._start_connection()
+
+    def _start_connection(self):
         if self.is_banned:
             self.add_log("Попытка запуска забаненного аккаунта отклонена.")
             return False
+
+        if not getattr(self, "stopping", False) and (
+            _session_is_live(self) or (getattr(self, "thread", None) and self.thread.is_alive())
+        ):
+            return False
+        self.stopping = False
+        self._proxy_recovery_armed = bool(self.proxy)
+        if self.proxy and hasattr(self.manager, "_ensure_proxy_watchdog"):
+            self.manager._ensure_proxy_watchdog()
 
         # Прокси проверяем ДО подключения: с мёртвым прокси бот только
         # потратит попытки входа и попадёт в лимит частых подключений.
@@ -1205,7 +1227,7 @@ class BotInstance:
             self._release_proxy_bridge()
             return False
 
-        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread = threading.Thread(target=self._run, args=(self.api,), daemon=True)
         self.thread.start()
 
         # Один общий поток статистики на всех ботов вместо потока на каждого.
@@ -1276,7 +1298,8 @@ class BotInstance:
         self.last_stats_check = now
         self.stats_next_at = now + self.stats_interval()
 
-    def _run(self):
+    def _run(self, api=None):
+        api = self.api if api is None else api
         try:
             # Гейт: не больше N одновременных хэндшейков на сервер.
             gate = getattr(self.manager, "connect_gate", None)
@@ -1284,11 +1307,17 @@ class BotInstance:
             if gate is not None:
                 gate_held = gate.wait_turn(self.host)
             try:
-                connected = self.api.connect()
+                if self.stopping or self.api is not api:
+                    return
+                connected = api.connect()
             finally:
                 if gate_held and gate is not None:
                     gate.release(self.host)
 
+            if self.api is not api or self.stopping:
+                if connected:
+                    api.disconnect()
+                return
             if connected:
                 self.connect_failures = 0
                 return
@@ -1330,7 +1359,7 @@ class BotInstance:
                 )
                 self.schedule_reconnect(delay=retry_delay)
         except Exception as e:
-            if not self.stopping and not self.is_banned:
+            if self.api is api and not self.stopping and not self.is_banned:
                 self.status = f"Ошибка: {e}"
                 self.add_log(f"Критическая ошибка сессии: {e}")
                 self.schedule_reconnect(delay=10.0)
@@ -1419,7 +1448,14 @@ class BotInstance:
                     )
                 else:
                     self.add_log(f"Ожидание завершено ({int(delay)} сек). Автоматический перезапуск сессии...")
-                self.start()
+                with getattr(self, "_connection_lock", nullcontext()):
+                    if (
+                        self._sched_generation == my_gen
+                        and not self.reconnect_cancel_event.is_set()
+                        and not self.stopping and not self.is_banned
+                        and getattr(self, "auto_reconnect", True)
+                    ):
+                        self.start()
             finally:
                 # Таймер отработал (или отменён). Флаг снимает только тот
                 # таймер, чья генерация ещё актуальна — иначе старый поток
@@ -1523,6 +1559,12 @@ class BotInstance:
                 "'mine', 'factory', 'bus', 'farm', 'stop'")
 
     def stop(self, banned: bool = False):
+        with getattr(self, "_connection_lock", nullcontext()):
+            self._stop_connection(banned)
+
+    def _stop_connection(self, banned: bool):
+        self._proxy_recovery_armed = False
+        self._proxy_check_failures = 0
         runtime = getattr(self, "lua_runtime", None)
         if runtime:
             runtime.stop()
@@ -2469,6 +2511,7 @@ class BotManager:
 
                 # Проверяем, был ли задан кастомный таймер ожидания (рестарт, лимит IP, бан за частые входы)
                 if b.scheduled_reconnect_delay:
+                    b._proxy_recovery_blocked = True
                     reconnect_delay = b.scheduled_reconnect_delay
                     b.scheduled_reconnect_delay = None
                 else:
@@ -2493,6 +2536,7 @@ class BotManager:
         def _on_kick(bot_obj, reason_code, *args, **kwargs):
             b = self._find_bot_by_session_or_api(bot_obj)
             if b:
+                b._proxy_recovery_blocked = True
                 # Текст причины сервер пишет чатом или окном Anti-Cheat за
                 # мгновение до кика. Без него в логе «код 25» или «999» и
                 # ни слова о том, за что.
@@ -3528,13 +3572,7 @@ class BotManager:
         return new_proxy
 
     def _ensure_proxy_watchdog(self) -> None:
-        """Фон: упал прокси у работающего бота — меняем и перезаходим.
-
-        Проверка идёт по тем же результатам пула, что и раздача, поэтому
-        лишних запросов нет: пул и так обновляет статусы по таймеру.
-        """
-        if getattr(self, "_proxy_watch", None) is not None:
-            return
+        """Фоновая проверка туннелей запущенных аккаунтов."""
         stop = threading.Event()
 
         def _loop():
@@ -3547,54 +3585,101 @@ class BotManager:
                 except Exception as exc:
                     print(f"[!] Сторож прокси: {exc!r}")
 
-        thread = threading.Thread(target=_loop, name="proxy-watch", daemon=True)
-        self._proxy_watch = {"thread": thread, "stop": stop}
-        thread.start()
+        with self._lock:
+            if getattr(self, "_proxy_watch", None) is not None:
+                return
+            thread = threading.Thread(target=_loop, name="proxy-watch", daemon=True)
+            self._proxy_watch = {"thread": thread, "stop": stop}
+            thread.start()
 
     def _proxy_watch_pass(self) -> None:
         pool = getattr(self, "proxy_pool", None)
         if pool is None:
             return
         now = time.time()
+        health = {}
+        candidates = None
+
+        def working(url):
+            if url not in health:
+                try:
+                    health[url] = pool.transport_ok(url)
+                except Exception:
+                    health[url] = None
+            return health[url]
+
         for bot in list(self.bots.values()):
             if bot.is_banned or bot.stopping:
                 continue
             proxy = (bot.proxy or "").strip()
             if not proxy:
                 continue
-            # Не дёргаем одного бота чаще раза в PROXY_SWAP_COOLDOWN:
-            # иначе при общем падении пула начнётся шторм перезаходов.
-            last = getattr(bot, "_proxy_swap_at", 0.0)
-            if now - last < PROXY_SWAP_COOLDOWN:
+            if pool.is_banned(proxy):
+                if _session_is_live(bot) and (getattr(bot, "parked_until", 0.0) or 0.0) <= now:
+                    _park_bot(bot, "адрес заблокирован (идёт игра)")
                 continue
-            try:
-                banned = bool(pool.is_banned(proxy))
-                if not banned:
-                    ok, why = pool.verify_before_connect(proxy)
-            except Exception:
+            if not self._proxy_recovery_allowed(bot, now):
                 continue
-            if not banned and ok:
+
+            ok = working(proxy)
+            if ok is None:
                 continue
-            # Адрес закрыт, а игра ещё идёт: сессию сами не гасим. Аккаунт
-            # паркуем, а переезд случится, когда сервер отпустит сессию —
-            # тогда бот перестанет быть «живым» и его заберёт swap_proxy.
-            if banned and _session_is_live(bot):
-                bot._proxy_swap_at = now
-                already = False
-                park_left = getattr(bot, "park_remaining", None)
-                if callable(park_left):
-                    try:
-                        already = park_left() > 0.0
-                    except Exception:
-                        already = False
-                if not already:
-                    _park_bot(bot, f"адрес {proxy} забанен (идёт игра)")
-                continue
-            bot._proxy_swap_at = now
-            self.swap_proxy(
-                bot,
-                reason="адрес забанен" if banned else (why or "прокси не отвечает"),
-            )
+            with bot._connection_lock:
+                if bot.proxy != proxy or not self._proxy_recovery_allowed(bot, now):
+                    continue
+                if ok:
+                    bot._proxy_check_failures = 0
+                    if not bot.status.startswith("Прокси не работает"):
+                        continue
+                    bot._proxy_swap_at = now
+                    bot.add_log("[ПРОКСИ] Туннель восстановился. Повторяю подключение.")
+                    bot.start()
+                    continue
+                bot._proxy_check_failures += 1
+                if bot._proxy_check_failures < 2:
+                    continue
+                failures = bot._proxy_check_failures
+                current_node = bot.proxy_node
+
+            if candidates is None:
+                candidates = pool.usable()
+            replacement = None
+            # Порядок пула уже учитывает доступность и задержку.
+            alternatives = [result for result in candidates
+                            if result.node.key != current_node and result.proxy_url != proxy]
+            offset = ((failures - 2) * 3) % len(alternatives) if alternatives else 0
+            for result in (alternatives[offset:] + alternatives[:offset])[:3]:
+                url = pool.socks_url_for(result.node)
+                if url and url != proxy and not pool.is_banned(url) and working(url):
+                    replacement = (url, result.node.key, result.node.name)
+                    break
+
+            with bot._connection_lock:
+                if bot.proxy != proxy or not self._proxy_recovery_allowed(bot, now) or pool.is_banned(proxy):
+                    continue
+                if replacement:
+                    url, key, name = replacement
+                    if pool.is_banned(url):
+                        continue
+                    bot._proxy_swap_at = now
+                    bot.add_log(f"[ПРОКСИ] Туннель недоступен. Переподключаю через {name}.")
+                    self._apply_proxy(bot, url, key, restart=True)
+                elif failures == 2:
+                    bot.add_log("[ПРОКСИ] Туннель недоступен. Жду рабочего узла из пула.")
+
+    def _proxy_recovery_allowed(self, bot, now: float) -> bool:
+        return (
+            self.bots.get(bot.bot_id) is bot
+            and getattr(bot, "_proxy_recovery_armed", False)
+            and not bot.stopping
+            and not bot.is_banned
+            and getattr(bot, "auto_reconnect", True)
+            and not getattr(bot, "_proxy_recovery_blocked", False)
+            and not getattr(bot, "scheduled_reconnect_delay", None)
+            and (getattr(bot, "paused_until", 0.0) or 0.0) <= now
+            and (getattr(bot, "parked_until", 0.0) or 0.0) <= now
+            and now - getattr(bot, "_proxy_swap_at", 0.0) >= PROXY_SWAP_COOLDOWN
+        )
 
     def delete_selected(self, bot_ids: list[int]) -> list[int]:
         """Удалить выбранные аккаунты. Возвращает те, что реально удалены.
@@ -3771,27 +3856,73 @@ class BotManager:
             return ""
         return url
 
-    def set_bot_proxy(self, bot_id: int, proxy_str: str) -> bool:
+    def set_bot_proxy(self, bot_id: int, proxy_str: str, *, reconnect: bool = False) -> bool:
         with self._lock:
             bot = self.bots.get(bot_id)
-            if not bot:
+        if not bot:
+            return False
+        raw = (proxy_str or "").strip()
+        if raw.lower() in ("none", "0", "off", "no", "direct", "-"):
+            resolved = ""
+        else:
+            resolved = self.resolve_proxy(raw)
+            if not resolved:
                 return False
-            raw = (proxy_str or "").strip()
-            if raw.lower() in ("none", "0", "off", "no", "direct", "-"):
-                bot.proxy = ""
-                bot.proxy_node = ""
-            else:
-                resolved = self.resolve_proxy(raw)
-                if not resolved:
-                    return False
-                bot.proxy = resolved
-                bot.proxy_node = self._node_key_for(resolved)
 
+        pool = getattr(self, "proxy_pool", None)
+        if reconnect and resolved and pool is not None:
+            if not pool.verify_before_connect(resolved)[0]:
+                raise ValueError("Выбранный прокси не прошёл проверку TCP/UDP")
+
+        with getattr(bot, "_connection_lock", nullcontext()):
+            if self.bots.get(bot_id) is not bot:
+                return False
+            node_key = self._node_key_for(resolved)
+            if reconnect and resolved == bot.proxy and node_key == bot.proxy_node:
+                return True
+            restart = reconnect and self._proxy_change_can_restart(bot)
+            self._apply_proxy(bot, resolved, node_key, restart=restart)
+        return True
+
+    def _proxy_change_can_restart(self, bot) -> bool:
+        now = time.time()
+        if (
+            bot.is_banned or bot.stopping
+            or getattr(bot, "_proxy_recovery_blocked", False)
+            or getattr(bot, "scheduled_reconnect_delay", None)
+            or (getattr(bot, "paused_until", 0) or 0) > now
+            or (getattr(bot, "parked_until", 0) or 0) > now
+        ):
+            return False
+        pool = getattr(self, "proxy_pool", None)
+        if pool is not None and bot.proxy and pool.is_banned(bot.proxy):
+            return False
+        thread = getattr(bot, "thread", None)
+        return bool(
+            _session_is_live(bot) or (thread and thread.is_alive())
+            or getattr(bot, "_reconnect_pending", False)
+            or getattr(bot, "_proxy_recovery_armed", False)
+        )
+
+    def _apply_proxy(self, bot, proxy: str, node_key: str, *, restart: bool) -> None:
+        previous = bot.proxy, bot.proxy_node
+        with self._lock:
+            bot.proxy = proxy
+            bot.proxy_node = node_key
         # force: смену прокси нельзя терять. save_accounts дебаунсится на
         # 10 секунд, и при перезапуске сразу после раздачи ключи узлов не
         # успевали записаться — аккаунты оставались с одним портом.
-        self.save_accounts(force=True)
-        return True
+        try:
+            self.save_accounts(force=True)
+        except Exception:
+            with self._lock:
+                bot.proxy, bot.proxy_node = previous
+            raise
+        bot._proxy_check_failures = 0
+        if restart:
+            bot.stop()
+        if restart and not getattr(bot, "_proxy_recovery_blocked", False):
+            bot.start()
 
     def _node_key_for(self, proxy: str) -> str:
         """Ключ узла пула за строкой прокси (пусто для ручных прокси)."""

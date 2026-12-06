@@ -829,6 +829,16 @@ class ProxyPool:
             return True, f"прокси живой ({latency}{detail})"
         return False, result.reason or "прокси не прошёл проверку"
 
+    def transport_ok(self, proxy: str) -> bool:
+        """Проверить текущий SOCKS-туннель по TCP и UDP без запроса к игре."""
+        node = parse_link(proxy)
+        if node is None or node.protocol != "socks5":
+            return False
+        kwargs = {"timeout": min(self.timeout, 3.0), "target_port": self.target_port}
+        if self.target_host:
+            kwargs["target_host"] = self.target_host
+        return probe_node(node, **kwargs).usable
+
     # ---------- забаненные адреса ----------
     #
     # Античит умеет банить по IP: сервер отвечает «connection banned» и не
