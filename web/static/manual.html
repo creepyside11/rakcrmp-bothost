@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#111214">
+  <meta name="theme-color" content="#101412">
   <meta name="color-scheme" content="dark">
   <title>Ручное управление · RakCRMP</title>
-  <link rel="icon" href="/logo.svg?v=neonav-4" type="image/svg+xml">
-  <link rel="stylesheet" href="/style.css?v=neonav-4">
-  <link rel="stylesheet" href="/manual.css?v=neonav-4">
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css?v=neonav-5">
+  <link rel="stylesheet" href="/manual.css?v=neonav-5">
   <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
-  <script src="/manual.js?v=neonav-2" defer></script>
+  <script src="/manual.js?v=neonav-5" defer></script>
 </head>
 <body>
   <div id="gate" class="gate">
@@ -33,7 +33,7 @@
 
   <div id="app" class="manual-app" hidden>
     <header class="bar manual-bar">
-      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">R</span><strong>RakCRMP</strong></a>
+      <a class="brand" href="/" aria-label="Вернуться к аккаунтам"><span class="brand-mark" aria-hidden="true">R</span><strong>Аккаунты</strong></a>
       <div class="bar-r">
         <span class="live"><i></i><em id="bridge">Проверка связи</em></span>
         <button type="button" class="icon" id="refresh" aria-label="Обновить аккаунты" title="Обновить аккаунты">↻</button>
@@ -45,7 +45,6 @@
       <div class="hero hero-routes hero-compact">
         <div class="hero-content">
           <h1>Ручное управление</h1>
-          <p>Подключение, игровой чат и диалоги выбранного аккаунта.</p>
         </div>
       </div>
       <div class="manual-grid">
@@ -53,8 +52,8 @@
           <h2 id="control-title">Подключение</h2>
           <label class="fld"><span>Аккаунт</span><select id="account"><option value="">Загрузка…</option></select></label>
           <div class="btn-row">
-            <button type="button" class="btn btn-solid" id="start">Подключить</button>
-            <button type="button" class="btn" id="stop">Отключить</button>
+            <button type="button" class="btn btn-solid" id="start" disabled>Подключить</button>
+            <button type="button" class="btn btn-stop" id="stop" disabled>Отключить</button>
           </div>
           <p class="hint">Ручное подключение остановит текущую автозадачу аккаунта.</p>
           <details class="manual-add">
@@ -69,17 +68,18 @@
         </section>
 
         <section class="card feed form" aria-labelledby="chat-title">
-          <div class="manual-heading"><h2 id="chat-title">Игровой чат</h2><span class="manual-state" id="state">Не подключено</span></div>
+          <div class="manual-heading"><h2 id="chat-title">Игровой чат</h2><span class="manual-state" id="state" role="status">Не подключено</span></div>
+          <a class="btn window-link" id="open-window" href="#game-window" hidden>Открыть игровой диалог ↓</a>
           <div class="chat" id="chat" aria-live="polite">
             <div class="placeholder"><b>Ожидание сессии</b><p>Выбери аккаунт и подключись.</p></div>
           </div>
           <form id="send" class="composer">
-            <input id="message" aria-label="Сообщение или команда" placeholder="Сообщение или /команда" maxlength="255" autocomplete="off">
-            <button type="submit" class="btn btn-solid">Отправить</button>
+            <input id="message" aria-label="Сообщение или команда" placeholder="Сообщение или /команда" maxlength="255" autocomplete="off" disabled>
+            <button type="submit" class="btn btn-solid" disabled>Отправить</button>
           </form>
         </section>
 
-        <section class="card windows form" aria-labelledby="window-title">
+        <section class="card windows form" id="game-window" aria-labelledby="window-title" tabindex="-1">
           <h2 id="window-title">Игровое окно</h2>
           <div id="window">
             <div class="window-empty"><b>Ожидание диалога</b><p>Здесь появится выбор спавна или окно NPC.</p></div>

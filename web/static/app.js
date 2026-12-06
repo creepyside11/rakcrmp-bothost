@@ -238,7 +238,7 @@ async function boot() {
   if (TG?.initData) {
     TG.ready();
     TG.expand();
-    try { TG.setHeaderColor('#111214'); } catch {}
+    try { TG.setHeaderColor('#101412'); } catch {}
     return doTelegram();
   }
   return showGate({ resume: true });
@@ -538,13 +538,19 @@ function fillServerFilter() {
   select.value = S.serverFilter;
 }
 
+function renderFilterControls() {
+  const count = Number(S.filter !== 'all') + Number(Boolean(S.serverFilter)) + Number(S.sort !== 'status');
+  const badge = $('#filter-count');
+  badge.textContent = String(count);
+  badge.hidden = !count;
+  $('#filter-toggle').classList.toggle('on', Boolean(count));
+  $('#status-filter').value = S.filter;
+  $('#only-favorites').textContent = S.onlyFavorites ? '★' : '☆';
+  $('#only-favorites').setAttribute('aria-pressed', String(S.onlyFavorites));
+}
+
 function applyFilter(value) {
   S.filter = value;
-  for (const chip of $$('#filters [data-filter]')) {
-    const selected = chip.dataset.filter === value;
-    chip.classList.toggle('on', selected);
-    chip.setAttribute('aria-pressed', String(selected));
-  }
   renderBots();
   renderBulk();
 }
@@ -570,10 +576,10 @@ function resetFilters() {
   S.query = '';
   S.serverFilter = '';
   S.onlyFavorites = false;
+  S.sort = 'status';
   $('#q').value = '';
   $('#server-filter').value = '';
-  $('#only-favorites').classList.remove('on');
-  $('#only-favorites').setAttribute('aria-pressed', 'false');
+  $('#sort-bots').value = S.sort;
   applyFilter('all');
 }
 
@@ -610,10 +616,12 @@ function renderBots() {
   const focusCard = list.contains(focused) ? focused.closest('[data-bot-id]')?.dataset.botId : null;
   const focusAction = focusCard ? focused.dataset.act || (focused.type === 'checkbox' ? 'pick' : '') : '';
   renderStats();
+  renderFilterControls();
   renderEmpty(bots);
   $('#bots-count').textContent = S.stateReady ? `Показано ${bots.length} из ${S.bots.length}` : '';
 
-  const fragment = document.createDocumentFragment();
+  const previous = new Map([...list.children].map(card => [card.dataset.botId, card]));
+  let next = list.firstElementChild;
   for (const bot of bots) {
     const kind = statusKind(bot);
     const picked = S.picked.has(bot.id);
@@ -622,48 +630,47 @@ function renderBots() {
     const nick = bot.nickname || `Аккаунт #${bot.id}`;
     const initials = nick.split(/[\s_-]+/).filter(Boolean).slice(0, 2).map(part => [...part][0]).join('');
     const task = TASK_NAMES[bot.task] || bot.task || '—';
-    const note = bot.lvl?.phase || '';
-    const card = document.createElement('article');
+    const note = kind === 'error' ? bot.status : bot.lvl?.phase;
+    const running = isRunning(bot);
+    const id = String(bot.id);
+    const card = previous.get(id) || document.createElement('article');
+    previous.delete(id);
     card.className = 'bot' + (picked ? ' picked' : '');
-    card.dataset.botId = String(bot.id);
+    card.dataset.botId = id;
     card.dataset.kind = kind;
-    card.innerHTML = `
+    const title = `<span class="bot-name">${esc(nick)}</span>
+      <span class="bot-srv">${esc(bot.server || 'Сервер не задан')} <span class="bot-id">· #${esc(id)}</span></span>`;
+    const html = `
       <div class="bot-top">
         ${S.selectMode
-          ? `<input type="checkbox" aria-label="Выбрать ${esc(nick)}" ${picked ? 'checked' : ''}>`
+          ? `<label class="bot-pick"><input type="checkbox" aria-label="Выбрать ${esc(nick)}" ${picked ? 'checked' : ''}></label>`
           : `<span class="bot-avatar" aria-hidden="true">${esc(initials)}</span>`}
-        <div class="bot-top-main"><h3 class="bot-name">${esc(nick)}</h3>
-          <div class="bot-srv">${esc(bot.server || 'Сервер не задан')} <span class="bot-id">· #${esc(bot.id)}</span></div>
-        </div>
-        <button type="button" class="icon pin" data-act="favorite" aria-label="${favorite ? 'Убрать из избранного' : 'В избранное'}" aria-pressed="${favorite}">${favorite ? '★' : '☆'}</button>
+        <h3 class="bot-top-main">${S.selectMode ? title : `<button type="button" class="bot-profile" data-act="details" aria-label="Карточка ${esc(nick)}">${title}</button>`}</h3>
+        ${S.selectMode ? '' : `<button type="button" class="icon pin" data-act="favorite" aria-label="${favorite ? 'Убрать из избранного' : 'В избранное'}" aria-pressed="${favorite}">${favorite ? '★' : '☆'}</button>`}
+      </div>
+      <div class="bot-state">
+        <span class="status ${kind}" title="${esc(bot.status)}"><i class="dot ${kind}"></i>${STATUS_LABELS[kind]}</span>
+        ${note ? `<span class="bot-line" title="${esc(note)}">${esc(note)}</span>` : ''}
       </div>
       <div class="bot-meta">
         <span>Уровень<b class="num">${esc(bot.level_num ?? '—')}${bot.exp_percent != null ? ' · ' + esc(bot.exp_percent) + '%' : ''}</b></span>
         <span>Баланс<b class="num">${shortMoney.format(bot.money || 0)}</b></span>
         <span>Задача<b title="${esc(task)}">${esc(task)}</b></span>
       </div>
-      ${note ? `<div class="bot-line">${esc(note)}</div>` : ''}
-      <div class="bot-foot">
-        <span class="status ${kind}" title="${esc(bot.status)}"><i class="dot ${kind}"></i>${STATUS_LABELS[kind]}</span>
-        <div class="bot-acts">
-          <button type="button" class="btn btn-sm" data-act="logs">Логи</button>
-          <button type="button" class="btn btn-sm" data-act="details">Карточка</button>
-          <button type="button" class="btn btn-sm ${isRunning(bot) ? '' : 'btn-solid'}" data-act="toggle" ${busy || S.selectMode || kind === 'banned' ? 'disabled' : ''}>${busy ? '…' : (isRunning(bot) ? 'Стоп' : 'Старт')}</button>
-        </div>
-      </div>`;
-    $('input', card)?.addEventListener('change', () => togglePick(bot.id));
-    card.addEventListener('click', event => {
-      const action = event.target.closest('button')?.dataset.act;
-      if (action === 'favorite') toggleFavorite(bot);
-      else if (action === 'logs') showAccountLogs(bot);
-      else if (action === 'details') showBotDetails(bot);
-      else if (action === 'toggle') onBotAction(bot, action);
-      else if (!event.target.closest('input') && S.selectMode) togglePick(bot.id);
-    });
-    fragment.appendChild(card);
+      ${S.selectMode ? '' : `<div class="bot-acts">
+        <button type="button" class="btn ${running ? 'btn-stop' : 'btn-solid'}" data-act="toggle" ${busy || kind === 'banned' ? 'disabled' : ''}>${busy ? 'Ожидание…' : (running ? 'Стоп' : 'Старт')}</button>
+        <button type="button" class="btn" data-act="task" ${busy ? 'disabled' : ''}>Задача</button>
+        <button type="button" class="btn" data-act="logs">Логи</button>
+      </div>`}`;
+    if (card.renderedMarkup !== html) {
+      card.innerHTML = html;
+      card.renderedMarkup = html;
+    }
+    if (card === next) next = next.nextElementSibling;
+    else list.insertBefore(card, next);
   }
-  list.replaceChildren(fragment);
-  if (focusCard && focusAction) {
+  for (const card of previous.values()) card.remove();
+  if (focusCard && focusAction && document.activeElement !== focused) {
     const card = [...list.children].find(el => el.dataset.botId === focusCard);
     if (card) {
       const control = focusAction === 'pick' ? $('input', card) : $$('button', card).find(btn => btn.dataset.act === focusAction);
@@ -679,6 +686,7 @@ function showBotDetails(bot) {
   const lines = (bot.logs || []).filter(Boolean);
   const progress = Number(bot.exp_percent);
   const showProgress = bot.exp_percent != null && Number.isFinite(progress);
+  const manual = new URLSearchParams({ account: bot.id, project: currentProject() });
   const sheet = openSheet(label, `
     <div class="detail-cluster">
       <span class="status ${kind}"><i class="dot ${kind}"></i>${esc(bot.status || STATUS_LABELS[kind])}</span>
@@ -697,6 +705,7 @@ function showBotDetails(bot) {
       <button type="button" class="btn" data-detail="world">В мир</button>
       <button type="button" class="btn" data-detail="logs">Все логи</button>
       <button type="button" class="btn" data-detail="more">Ещё</button>
+      <a class="btn" href="/manual.html?${esc(manual.toString())}">Управлять вручную <span aria-hidden="true">›</span></a>
     </div>
     <h3>Последние события</h3>
     ${lines.length ? `<ul class="detail-log">${lines.map(line => `<li>${esc(line)}</li>`).join('')}</ul>` : '<p class="muted">У этого аккаунта ещё нет записей.</p>'}
@@ -950,7 +959,10 @@ function renderBulk() {
   $('#selection-tools').hidden = !S.selectMode;
   $('#bulkbar').hidden = S.view !== 'accounts' || !S.selectMode || !count;
   $('#bulk-count').textContent = 'Выбрано: ' + count;
-  $('#pick-visible').disabled = !visibleBots().length;
+  const visible = visibleBots();
+  const hidden = count - visible.filter(bot => S.picked.has(bot.id)).length;
+  $('#bulk-hidden').textContent = hidden ? `Из них вне фильтра: ${hidden}` : '';
+  $('#pick-visible').disabled = !visible.some(bot => !S.picked.has(bot.id));
   $('#pick-clear').disabled = !count;
   for (const button of $$('#bulkbar .bulk-actions button')) button.disabled = S.bulkPending;
 }
@@ -1253,8 +1265,8 @@ function wire() {
   };
 
   const stats = [
-    ['all', 'Аккаунты', ''], ['online', 'В игре', 'stat-good'],
-    ['connecting', 'Подключаются', 'stat-warn'], ['issues', 'Требуют внимания', 'stat-bad'],
+    ['all', 'Всего', ''], ['online', 'В игре', 'stat-good'],
+    ['connecting', 'На входе', 'stat-warn'], ['issues', 'Сбои', 'stat-bad'],
   ];
   for (const [filter, label, style] of stats) {
     const button = document.createElement('button');
@@ -1269,14 +1281,35 @@ function wire() {
   $('#q').oninput = event => { S.query = event.target.value.trim(); renderBots(); renderBulk(); };
   $('#server-filter').onchange = event => { S.serverFilter = event.target.value; renderBots(); renderBulk(); };
   $('#sort-bots').onchange = event => { S.sort = event.target.value; renderBots(); };
-  for (const chip of $$('#filters [data-filter]')) chip.onclick = () => applyFilter(chip.dataset.filter);
-  $('#only-favorites').onclick = event => {
+  $('#status-filter').onchange = event => applyFilter(event.target.value);
+  $('#filter-toggle').onclick = event => {
+    const group = $('#account-filters');
+    group.hidden = !group.hidden;
+    event.currentTarget.setAttribute('aria-expanded', String(!group.hidden));
+  };
+  $('#reset-filters').onclick = resetFilters;
+  $('#only-favorites').onclick = () => {
     S.onlyFavorites = !S.onlyFavorites;
-    event.currentTarget.classList.toggle('on', S.onlyFavorites);
-    event.currentTarget.setAttribute('aria-pressed', String(S.onlyFavorites));
     renderBots();
     renderBulk();
   };
+  $('#bots').addEventListener('click', event => {
+    const card = event.target.closest('[data-bot-id]');
+    const bot = card && S.bots.find(item => String(item.id) === card.dataset.botId);
+    if (!bot) return;
+    const action = event.target.closest('[data-act]')?.dataset.act;
+    if (action === 'favorite') toggleFavorite(bot);
+    else if (action === 'logs') showAccountLogs(bot);
+    else if (action === 'details') showBotDetails(bot);
+    else if (action) onBotAction(bot, action);
+    else if (S.selectMode && !event.target.closest('.bot-pick')) togglePick(bot.id);
+  });
+  $('#bots').addEventListener('change', event => {
+    if (event.target.type !== 'checkbox') return;
+    const card = event.target.closest('[data-bot-id]');
+    const bot = card && S.bots.find(item => String(item.id) === card.dataset.botId);
+    if (bot) togglePick(bot.id);
+  });
   $('#btn-select').onclick = () => setSelectMode(!S.selectMode);
   $('#bulk-x').onclick = () => setSelectMode(false);
   $('#pick-visible').onclick = () => {

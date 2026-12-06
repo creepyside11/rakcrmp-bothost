@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#111214">
+  <meta name="theme-color" content="#101412">
   <meta name="color-scheme" content="dark">
   <title>RakCRMP</title>
-  <link rel="icon" href="/logo.svg?v=neonav-4" type="image/svg+xml">
-  <link rel="stylesheet" href="/style.css?v=neonav-4">
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css?v=neonav-5">
   <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
-  <script src="/app.js?v=neonav-4" defer></script>
+  <script src="/app.js?v=neonav-5" defer></script>
 </head>
 <body>
   <div id="gate" class="gate">
@@ -46,7 +46,7 @@
         <button class="dock-btn" data-view="create"><span class="nav-glyph glyph-add" aria-hidden="true"></span>Добавить</button>
         <button class="dock-btn" data-view="more"><span class="nav-glyph glyph-settings" aria-hidden="true"></span>Настройки</button>
       </nav>
-      <a class="rail-link" href="/manual.html"><span class="nav-glyph glyph-console" aria-hidden="true"></span>Ручное управление <span aria-hidden="true">↗</span></a>
+      <a class="rail-link" href="/manual.html"><span class="nav-glyph glyph-console" aria-hidden="true"></span>Ручной режим <span aria-hidden="true">›</span></a>
     </aside>
 
     <header class="bar">
@@ -61,43 +61,53 @@
 
     <main id="views">
       <section class="view" data-view="accounts" aria-labelledby="accounts-title">
-        <div class="hero hero-command">
-          <div class="hero-content">
-            <span class="project-label" id="hero-project">Игровой проект</span>
-            <h1 id="accounts-title">Парк ботов</h1>
-            <div class="hero-actions">
-              <button type="button" class="btn btn-solid" data-open-view="create"><span aria-hidden="true">＋</span> Добавить аккаунт</button>
-              <a class="btn hero-link" href="/manual.html"><span class="nav-glyph glyph-console" aria-hidden="true"></span>Ручное управление</a>
+        <div class="fleet-overview">
+          <div class="hero hero-command">
+            <div class="hero-content">
+              <span class="project-label" id="hero-project">Игровой проект</span>
+              <h1 id="accounts-title">Парк ботов</h1>
+              <div class="hero-actions">
+                <button type="button" class="btn btn-solid" data-open-view="create"><span aria-hidden="true">＋</span> Добавить аккаунт</button>
+                <a class="btn hero-link" href="/manual.html"><span class="nav-glyph glyph-console" aria-hidden="true"></span>Вручную</a>
+              </div>
             </div>
           </div>
-          <div class="hero-update"><span>Обновление</span><time id="last-update">—</time></div>
+          <section class="fleet-summary" aria-labelledby="summary-title">
+            <div class="summary-head">
+              <h2 id="summary-title">Состояние парка</h2>
+              <time id="last-update" title="Последнее обновление данных">—</time>
+            </div>
+            <div class="stat-row" id="stat-row"></div>
+          </section>
         </div>
-
-        <div class="stat-row" id="stat-row" aria-label="Сводка по аккаунтам"></div>
 
         <div class="list-controls">
           <div class="section-top">
             <div><h2>Аккаунты</h2><p id="bots-count" class="muted" aria-live="polite"></p></div>
             <button type="button" class="btn" id="btn-select" aria-pressed="false">Выбрать</button>
           </div>
-          <div class="list-tools">
-            <label class="search-wrap"><span class="search-mark" aria-hidden="true"></span><input id="q" type="search" aria-label="Поиск аккаунтов" placeholder="Поиск по нику, серверу и задаче" autocomplete="off"></label>
-            <select id="server-filter" aria-label="Фильтр по серверу"><option value="">Все серверы</option></select>
-            <select id="sort-bots" aria-label="Сортировка аккаунтов">
-              <option value="status">По статусу</option><option value="name">По нику</option>
-              <option value="level">По уровню</option><option value="balance">По балансу</option>
-              <option value="id">По ID</option>
-            </select>
+          <div class="list-tools account-tools">
+            <label class="search-wrap"><span class="search-mark" aria-hidden="true"></span><input id="q" type="search" aria-label="Поиск аккаунтов по нику, серверу и задаче" placeholder="Поиск" autocomplete="off"></label>
+            <button type="button" class="btn filter-toggle" id="filter-toggle" aria-expanded="false" aria-controls="account-filters"><span class="nav-glyph glyph-settings" aria-hidden="true"></span> Фильтры <span id="filter-count" class="filter-count" hidden></span></button>
+            <button type="button" class="icon pin" id="only-favorites" aria-pressed="false" aria-label="Только избранные" title="Только избранные">☆</button>
           </div>
-          <div class="filter-row">
-            <div class="chips" id="filters" aria-label="Статус аккаунтов">
-              <button type="button" class="chip on" data-filter="all" aria-pressed="true">Все</button>
-              <button type="button" class="chip" data-filter="online" aria-pressed="false">В игре</button>
-              <button type="button" class="chip" data-filter="connecting" aria-pressed="false">Подключаются</button>
-              <button type="button" class="chip" data-filter="offline" aria-pressed="false">Остановлены</button>
-              <button type="button" class="chip" data-filter="issues" aria-pressed="false">Ошибки и баны</button>
-            </div>
-            <button type="button" class="chip pin-filter" id="only-favorites" aria-pressed="false">☆ Избранное</button>
+          <div id="account-filters" class="account-filters" hidden>
+            <label class="fld"><span>Статус</span>
+              <select id="status-filter">
+                <option value="all">Все статусы</option><option value="online">В игре</option>
+                <option value="connecting">Подключаются</option><option value="offline">Остановлены</option>
+                <option value="issues">Ошибки и баны</option>
+              </select>
+            </label>
+            <label class="fld"><span>Сервер</span><select id="server-filter"><option value="">Все серверы</option></select></label>
+            <label class="fld"><span>Сортировка</span>
+              <select id="sort-bots">
+                <option value="status">По статусу</option><option value="name">По нику</option>
+                <option value="level">По уровню</option><option value="balance">По балансу</option>
+                <option value="id">По ID</option>
+              </select>
+            </label>
+            <button type="button" class="btn" id="reset-filters">Сбросить</button>
           </div>
           <div id="selection-tools" class="selection-tools" hidden>
             <button type="button" class="btn btn-sm" id="pick-visible">Выбрать найденные</button>
@@ -180,7 +190,7 @@
             <div class="kv"><span>Сеанс</span><b id="m-tg">—</b></div>
             <div class="kv"><span>Проект</span><b id="m-project">—</b></div>
             <div class="kv"><span>Серверов в списке</span><b id="m-servers">—</b></div>
-            <a class="btn" href="/manual.html">Ручное управление <span aria-hidden="true">↗</span></a>
+            <a class="btn" href="/manual.html">Ручное управление <span aria-hidden="true">›</span></a>
             <button type="button" class="btn btn-danger" id="btn-logout">Выйти из панели</button>
           </div>
         </div>
@@ -188,7 +198,7 @@
     </main>
 
     <div class="bulkbar" id="bulkbar" hidden>
-      <strong id="bulk-count" aria-live="polite">0</strong>
+      <div class="bulk-summary" aria-live="polite"><strong id="bulk-count">0</strong><small id="bulk-hidden"></small></div>
       <div class="bulk-actions">
         <button type="button" class="btn btn-sm btn-solid" data-bulk="start_many">Запустить</button>
         <button type="button" class="btn btn-sm" data-bulk="stop_many">Остановить</button>
