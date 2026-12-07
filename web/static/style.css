@@ -74,7 +74,7 @@ input::placeholder { color: var(--mute); }
 input[type=checkbox] { width: 18px; height: 18px; min-height: 0; accent-color: var(--accent); }
 select { padding-right: 28px; }
 .fld { display: grid; align-content: start; gap: 6px; min-width: 0; }
-.fld > span { color: var(--dim); font-size: 13px; font-weight: 650; }
+.fld > :is(span,label) { color: var(--dim); font-size: 13px; font-weight: 650; }
 .fld small { margin-left: 4px; color: var(--mute); font-weight: 400; }
 .form { display: grid; gap: 14px; }
 .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
@@ -293,6 +293,13 @@ button.stat:hover, button.stat.on { border-color: var(--active-stroke); backgrou
 .node-accounts { display: inline-flex; gap: 5px; align-items: baseline; color: var(--mute); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .node-online { color: var(--ok); }
 .node-offline { color: var(--bad); }
+.proxy-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; min-width: 0; overflow-wrap: anywhere; }
+.proxy-line .node-online { color: var(--ok); }
+.proxy-line .node-offline { color: var(--bad); }
+.account-proxy { color: var(--dim); margin-top: 4px; font-size: 12px; }
+.kv .proxy-line { justify-content: flex-end; }
+.proxy-select { justify-content: space-between; text-align: left; }
+#c-proxy-selection { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 7px; min-width: 0; overflow-wrap: anywhere; }
 .vpn-account-snapshot { margin: 0 0 8px; }
 .node-sub { font-size: 12px; color: var(--dim); overflow-wrap: anywhere; }
 .node-lat { font-size: 12px; color: var(--ok); white-space: nowrap; }

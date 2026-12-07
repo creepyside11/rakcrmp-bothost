@@ -10,12 +10,14 @@ const STATUS_LABELS = {
   game: 'В игре', connecting: 'Подключение', offline: 'Остановлен',
   banned: 'Бан', error: 'Ошибка',
 };
+const DIRECT_PROXY = { label: 'Напрямую, через IP Bothost', value: '' };
 const S = {
   token: null, user: null, authMethod: '', config: null, project: null,
   view: 'accounts', bots: [], stateReady: false, stateAt: null, refreshRequest: null,
   vpn: { nodes: [], summary: {}, saved: [] },
   vpnList: { nodes: [], page: 1, pages: 1, total: 0 },
   vpnLoaded: false, vpnQuery: '', vpnUsable: false, vpnPage: 1, vpnRequest: 0, vpnLoading: false,
+  createProxy: DIRECT_PROXY, proxyNames: new Map(),
   filter: 'all', serverFilter: '', sort: 'status', query: '',
   onlyFavorites: false, selectMode: false, picked: new Set(), pendingBots: new Set(),
   switchPending: false, bulkPending: false, timer: null,
@@ -98,11 +100,13 @@ function choose(title, options, { searchable = false, hint = '' } = {}) {
       <div class="sheet-options"></div>`, resolve);
     const list = $('.sheet-options', sheet);
     const search = $('[data-option-search]', sheet);
+    const usage = countProxyAccounts(S.bots);
     for (const option of options) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'opt';
-      button.innerHTML = `${esc(option.label)}${option.note ? `<small>${esc(option.note)}</small>` : ''}`;
+      button.innerHTML = `<span class="proxy-line"><span>${esc(option.label)}</span>${proxyCountsMarkup(option.proxyKey, usage)}</span>
+        ${option.note ? `<small>${esc(option.note)}</small>` : ''}`;
       button.onclick = () => closeSheet(option.value);
       if (search) button.dataset.search = `${option.label} ${option.note || ''}`.toLowerCase();
       list.appendChild(button);
@@ -185,6 +189,9 @@ async function showGate({ resume = false, message = '' } = {}) {
   S.vpnList = { nodes: [], page: 1, pages: 1, total: 0 };
   S.vpnLoaded = false;
   S.vpnLoading = false;
+  S.createProxy = DIRECT_PROXY;
+  S.proxyNames.clear();
+  renderCreateProxy();
   S.vpnRequest++;
   closeSheet();
   $('#app').hidden = true;
@@ -379,21 +386,11 @@ function fillForms() {
   }
 
   fillProjects();
-  fillProxySelect();
 }
 
-function fillProxySelect() {
-  const select = $('#c-proxy');
-  const keep = select.value;
-  const options = proxyOptions();
-  const previous = select.selectedOptions[0];
-  if (keep && previous && !options.some(option => option.value === keep)) {
-    options.push({ label: previous.textContent, value: keep });
-  }
-  const existing = [...select.options].map(option => ({ label: option.textContent, value: option.value }));
-  if (JSON.stringify(existing) === JSON.stringify(options.map(({ label, value }) => ({ label, value })))) return;
-  select.replaceChildren(...options.map(option => new Option(option.label, option.value)));
-  select.value = keep;
+function renderCreateProxy() {
+  const { label, proxyKey } = S.createProxy;
+  $('#c-proxy-selection').innerHTML = `<span>${esc(label)}</span>${proxyCountsMarkup(proxyKey, countProxyAccounts(S.bots))}`;
 }
 
 /* Состояние и список аккаунтов */
@@ -439,6 +436,7 @@ async function readState() {
     S.stateAt = new Date(Number(state.ts) > 0 ? state.ts * 1000 : Date.now());
     if (state.vpn?.nodes) {
       S.vpn = state.vpn;
+      rememberProxyNames(state.vpn);
       if (!S.vpnLoaded && !S.vpnLoading) {
         S.vpnList = state.vpn;
         S.vpnLoaded = true;
@@ -450,7 +448,7 @@ async function readState() {
     if (S.view === 'accounts') renderBots();
     renderBulk();
     if (S.view === 'proxy' && !S.vpnLoading) renderVpn();
-    else fillProxySelect();
+    updateProxyCounts();
     return true;
   } catch (error) {
     if ($('#app').hidden) return false;
@@ -631,6 +629,7 @@ function renderEmpty(bots) {
 function renderBots() {
   const list = $('#bots');
   const bots = visibleBots();
+  const usage = countProxyAccounts(S.bots);
   const focused = document.activeElement;
   const focusCard = list.contains(focused) ? focused.closest('[data-bot-id]')?.dataset.botId : null;
   const focusAction = focusCard ? focused.dataset.act || (focused.type === 'checkbox' ? 'pick' : '') : '';
@@ -669,7 +668,10 @@ function renderBots() {
         ${S.selectMode
           ? `<label class="bot-pick"><input type="checkbox" aria-label="Выбрать ${esc(nick)}" ${picked ? 'checked' : ''}></label>`
           : `<span class="bot-avatar" aria-hidden="true">${esc(initials)}</span>`}
-        <h3 class="bot-top-main">${S.selectMode ? title : `<button type="button" class="bot-profile" data-act="details" aria-label="Карточка ${esc(nick)}">${title}</button>`}</h3>
+        <div class="bot-top-main">
+          <h3>${S.selectMode ? title : `<button type="button" class="bot-profile" data-act="details" aria-label="Карточка ${esc(nick)}">${title}</button>`}</h3>
+          ${botProxyKey(bot) ? `<div class="proxy-line account-proxy"><span>${esc(botProxyLabel(bot))}</span>${proxyCountsMarkup(botProxyKey(bot), usage)}</div>` : ''}
+        </div>
         ${S.selectMode ? '' : `<button type="button" class="icon pin" data-act="favorite" aria-label="${favorite ? 'Убрать из избранного' : 'В избранное'}" aria-pressed="${favorite}">${favorite ? '★' : '☆'}</button>`}
       </div>
       <div class="bot-state">
@@ -719,7 +721,7 @@ function showBotDetails(bot) {
       <div class="kv"><span>Задача</span><b>${esc(TASK_NAMES[bot.task] || bot.task || '—')}</b></div>
       <div class="kv"><span>Баланс</span><b>${money.format(bot.money || 0)}</b></div>
       <div class="kv"><span>Координаты</span><b>${esc(position)}</b></div>
-      <div class="kv"><span>Подключение</span><b>${esc(botProxyLabel(bot))}</b></div>
+      <div class="kv"><span>Подключение</span><b class="proxy-line">${esc(botProxyLabel(bot))}${proxyCountsMarkup(botProxyKey(bot), countProxyAccounts(S.bots))}</b></div>
       <div class="kv"><span>Уровень</span><b>${esc(bot.level_num ?? '—')}${showProgress ? ' · ' + esc(progress) + '%' : ''}</b></div>
       ${showProgress ? `<progress value="${Math.max(0, Math.min(100, progress))}" max="100" aria-label="Опыт до следующего уровня"></progress>` : ''}
     </div>
@@ -842,15 +844,23 @@ function checkProject(project) {
   }
 }
 
-function proxyOptions(pool = {}) {
-  const saved = pool.saved || S.vpn.saved || [];
-  const cached = [...(S.vpn.nodes || []), ...(S.vpnList.nodes || [])];
-  const nodes = [...new Map((pool.nodes || cached).map(node => [node.key, node])).values()];
+function rememberProxyNames(pool) {
+  for (const proxy of pool.saved || []) {
+    if (proxy.key && proxy.name) S.proxyNames.set(proxy.key, proxy.name);
+  }
+  for (const node of pool.nodes || []) S.proxyNames.set(node.key, node.name);
+}
+
+function proxyOptions(pool) {
+  const nodes = (pool.nodes || []).filter(node => node.usable);
+  const known = new Set(nodes.map(node => node.key));
   return [
-    { label: 'Напрямую, через IP Bothost', value: '' },
-    ...saved.map(proxy => ({ label: proxy.name || proxyLabel(proxy.proxy), value: proxy.proxy })),
-    ...nodes.filter(node => node.usable).map(node => ({
-      label: node.name, note: node.address, value: 'node:' + node.key,
+    DIRECT_PROXY,
+    ...(pool.saved || []).filter(proxy => proxy.proxy && !known.has(proxy.key)).map(proxy => ({
+      label: proxy.name || proxyLabel(proxy.proxy), value: proxy.proxy, proxyKey: proxy.key,
+    })),
+    ...nodes.map(node => ({
+      label: node.name, note: node.address, value: 'node:' + node.key, proxyKey: node.key,
     })),
   ];
 }
@@ -860,10 +870,44 @@ function selectedProxy(bot) {
 }
 
 function botProxyLabel(bot) {
-  const value = selectedProxy(bot);
-  if (!value) return 'Напрямую';
-  return proxyOptions().find(option => option.value === value)?.label ||
+  if (!selectedProxy(bot)) return 'Напрямую';
+  return S.proxyNames.get(botProxyKey(bot)) ||
     (bot.proxy_node ? 'VPN из пула' : proxyLabel(bot.proxy));
+}
+
+function botProxyKey(bot) {
+  return bot.proxy_node || bot.proxy_key || '';
+}
+
+async function loadProxyOptions(project) {
+  const { result } = await api('vpn_status', { catalog: true });
+  checkProject(project);
+  if (!Array.isArray(result?.nodes)) throw new Error('Список прокси недоступен');
+  rememberProxyNames(result);
+  return proxyOptions(result);
+}
+
+async function selectCreateProxy() {
+  const button = $('#c-proxy');
+  const project = currentProject();
+  button.disabled = true;
+  try {
+    const options = await loadProxyOptions(project);
+    if (S.view !== 'create') return;
+    button.disabled = false;
+    const value = await choose('Подключение для новых аккаунтов', options.map(option => ({
+      ...option,
+      note: option.value === S.createProxy.value ? ['Выбрано', option.note].filter(Boolean).join(' · ') : option.note,
+    })), { searchable: true });
+    if (value === null) return;
+    checkProject(project);
+    S.createProxy = options.find(option => option.value === value) || DIRECT_PROXY;
+    renderCreateProxy();
+  } catch (error) {
+    fail(error);
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function proxyLabel(value) {
@@ -925,19 +969,23 @@ async function onBotAction(bot, action) {
       return;
     }
     if (action === 'proxy') {
-      const { result } = await api('vpn_status', { page: 1, per_page: 250, only_usable: true });
-      checkProject(project);
+      const available = await loadProxyOptions(project);
       const current = S.bots.find(item => item.id === id && item.nickname === bot.nickname);
       if (!current) throw new Error('Этот аккаунт уже исчез из списка.');
       const value = selectedProxy(current);
-      const options = proxyOptions(result).map(option => ({
+      const key = botProxyKey(current);
+      const matches = option => option.value === value || Boolean(key && option.proxyKey === key);
+      if (value && !available.some(matches)) {
+        available.push({ label: botProxyLabel(current), value, proxyKey: key });
+      }
+      const options = available.map(option => ({
         ...option,
-        note: option.value === value ? ['Текущее подключение', option.note].filter(Boolean).join(' · ') : option.note,
+        note: matches(option) ? ['Текущее подключение', option.note].filter(Boolean).join(' · ') : option.note,
       }));
       const proxy = await choose('Прокси для ' + nick, options, {
-        searchable: true, hint: 'Текущее подключение: ' + botProxyLabel(current),
+        searchable: true,
       });
-      if (proxy === null || proxy === value) return;
+      if (proxy === null || options.some(option => option.value === proxy && matches(option))) return;
       const selection = proxy.startsWith('node:') ? { node: proxy.slice(5) } : { proxy: proxy || 'none' };
       await execute('proxy_bot', { id, nickname: current.nickname, project, reconnect: true, ...selection }, 'Подключение сохранено');
       return;
@@ -1077,7 +1125,7 @@ function nodeStatus(n) {
 function countProxyAccounts(bots) {
   const counts = new Map();
   for (const bot of bots) {
-    const key = bot.proxy_node || bot.proxy_key;
+    const key = botProxyKey(bot);
     if (!key) continue;
     const usage = counts.get(key) || { online: 0, offline: 0 };
     if (statusKind(bot) === 'game') usage.online++;
@@ -1085,6 +1133,27 @@ function countProxyAccounts(bots) {
     counts.set(key, usage);
   }
   return counts;
+}
+
+function proxyCount(usage, state) {
+  return S.stateReady ? usage?.[state] ?? 0 : '—';
+}
+
+function proxyCountsMarkup(key, counts) {
+  if (!key) return '';
+  const usage = counts.get(key);
+  return `<span class="node-accounts" data-proxy-key="${esc(key)}"><span aria-hidden="true">|</span>
+    <span class="node-online">${proxyCount(usage, 'online')} онлайн</span><span aria-hidden="true">|</span>
+    <span class="node-offline">${proxyCount(usage, 'offline')} офлайн</span></span>`;
+}
+
+function updateProxyCounts() {
+  const counts = countProxyAccounts(S.bots);
+  for (const element of $$('#sheet [data-proxy-key], #c-proxy-selection [data-proxy-key]')) {
+    const usage = counts.get(element.dataset.proxyKey);
+    $('.node-online', element).textContent = proxyCount(usage, 'online') + ' онлайн';
+    $('.node-offline', element).textContent = proxyCount(usage, 'offline') + ' офлайн';
+  }
 }
 
 function renderVpn() {
@@ -1113,9 +1182,6 @@ function renderVpn() {
   }
   for (const node of nodes) {
     const state = nodeStatus(node);
-    const usage = accountsByNode.get(node.key);
-    const online = S.stateReady ? usage?.online ?? 0 : '—';
-    const offline = S.stateReady ? usage?.offline ?? 0 : '—';
     const card = document.createElement('article');
     card.className = 'node';
     card.innerHTML = `
@@ -1123,10 +1189,7 @@ function renderVpn() {
       <div class="node-main">
         <div class="node-heading">
           <h3 class="node-name">${esc(node.name)}</h3>
-          <span class="node-accounts"><span aria-hidden="true">|</span>
-            <span class="node-online">${online} онлайн</span><span aria-hidden="true">|</span>
-            <span class="node-offline">${offline} офлайн</span>
-          </span>
+          ${proxyCountsMarkup(node.key, accountsByNode)}
         </div>
         <div class="node-sub">${esc([node.protocol, node.address, state.text].filter(Boolean).join(' · '))}</div>
       </div>
@@ -1147,7 +1210,6 @@ function renderVpn() {
     const next = pagerButton('→', 'Следующая страница', page + 1, page === pages);
     pager.append(previous, counter, next);
   }
-  fillProxySelect();
 }
 
 function pagerButton(symbol, title, page, disabled) {
@@ -1174,7 +1236,7 @@ async function applyNode(node) {
     return;
   }
   const confirmed = await choose('Назначить ' + node.name + '?', [{
-    label: `Применить к выбранным аккаунтам (${ids.length})`, value: true,
+    label: `Применить к выбранным аккаунтам (${ids.length})`, value: true, proxyKey: node.key,
   }]);
   if (!confirmed) return;
   try {
@@ -1199,6 +1261,7 @@ async function loadVpn() {
     });
     if (version !== S.vpnRequest) return false;
     const result = response.result || {};
+    rememberProxyNames(result);
     S.vpnList = result;
     S.vpn.summary = result.summary || {};
     S.vpn.saved = result.saved || [];
@@ -1232,7 +1295,7 @@ async function onCreate(event) {
   if (!server) return toast('В списке нет серверов', 'bad');
   const count = Number($('#c-count').value);
   if (!Number.isInteger(count) || count < 1 || count > 50) return toast('Укажи от 1 до 50 аккаунтов', 'bad');
-  const proxy = $('#c-proxy').value;
+  const proxy = S.createProxy.value;
   const project = currentProject();
   const body = { server, password: $('#c-pass').value.trim(), task: $('#c-task').value };
   if (proxy.startsWith('node:')) body.node = proxy.slice(5);
@@ -1250,6 +1313,8 @@ async function onCreate(event) {
     if (!created) throw new Error('Создать аккаунты не удалось');
     good(count > 1 ? `Создано аккаунтов: ${created} из ${count}` : 'Аккаунт добавлен');
     form.reset();
+    S.createProxy = DIRECT_PROXY;
+    renderCreateProxy();
     resetFilters();
     setSelectMode(false);
     showView('accounts');
@@ -1461,6 +1526,7 @@ function wire() {
     }
   };
 
+  $('#c-proxy').onclick = selectCreateProxy;
   $('#c-count').oninput = updateCreateMode;
   $('#create-form').onsubmit = onCreate;
   $('#settings-form').onsubmit = onSettings;

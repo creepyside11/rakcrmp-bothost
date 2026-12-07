@@ -618,6 +618,8 @@ class WebBridge:
         return {"queued": ids, "count": len(ids)}
 
     def _cmd_vpn_status(self, args):
+        if args.get("catalog") is True:
+            return self._vpn_payload(per_page=None, only_usable=True)
         return self._vpn_payload(
             page=int(args.get("page") or 1),
             per_page=int(args.get("per_page") or 24),
@@ -764,7 +766,7 @@ class WebBridge:
         bots.sort(key=lambda b: b["id"])
         return bots
 
-    def _vpn_payload(self, page: int = 1, per_page: int = 24,
+    def _vpn_payload(self, page: int = 1, per_page: int | None = 24,
                      search: str = "", only_usable: bool = False) -> dict:
         """Узлы с постраничной выдачей.
 
@@ -817,7 +819,7 @@ class WebBridge:
             statuses = [res for res in statuses if res.usable]
 
         total = len(statuses)
-        per_page = max(1, int(per_page))
+        per_page = max(1, total if per_page is None else int(per_page))
         pages = max(1, (total + per_page - 1) // per_page)
         page = max(1, min(int(page or 1), pages))
         start = (page - 1) * per_page
@@ -849,9 +851,12 @@ class WebBridge:
         saved = []
         for item in manual:
             try:
+                proxy = str(item.get("proxy") or "")
+                node = parse_link(proxy)
                 saved.append({
                     "name": str(item.get("name") or ""),
-                    "proxy": str(item.get("proxy") or ""),
+                    "proxy": proxy,
+                    "key": node.key if node else "",
                 })
             except Exception:
                 continue
