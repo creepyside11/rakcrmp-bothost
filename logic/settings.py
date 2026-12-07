@@ -24,7 +24,7 @@ SETTINGS_FILE = state_path("bot_settings.json")
 DEFAULT_TASK = "lvl"
 
 # Задачи, которые вообще имеет смысл ставить новому аккаунту.
-KNOWN_TASKS = ("lvl", "quest", "mine", "factory", "bus", "farm", "stop")
+KNOWN_TASKS = ("lvl", "quest", "mine", "factory", "bus", "farm", "level_check", "stop")
 
 # Пароль по умолчанию. Он же подставляется в мастер массовой регистрации,
 # если человек не ввёл свой.

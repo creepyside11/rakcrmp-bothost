@@ -396,7 +396,7 @@ class Handler(BaseHTTPRequestHandler):
             from logic.settings import KNOWN_TASKS
             tasks = list(KNOWN_TASKS)
         except Exception:
-            tasks = ["lvl", "quest", "mine", "factory", "bus", "farm", "stop"]
+            tasks = ["lvl", "quest", "mine", "factory", "bus", "farm", "level_check", "stop"]
 
         # Проекты: панель переключает их той же кнопкой, что и Telegram.
         # Список серверов выше — уже серверы активного проекта.

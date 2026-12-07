@@ -624,6 +624,7 @@ class TelegramBotController:
             "factory": "🏭 Завод",
             "bus": "🚌 Автобус",
             "farm": "🍎 Ферма",
+            "level_check": "📊 Проверка уровня",
             "loader": "📦 Грузчик",
             "stop": "⏸ Без задачи",
         }
@@ -2012,6 +2013,7 @@ class TelegramBotController:
                     "lvl": "📈 Прокачка", "quest": "📜 Квесты",
                     "mine": "⛏ Шахта", "factory": "🏭 Завод",
                     "bus": "🚌 Автобус", "farm": "🍎 Ферма",
+                    "level_check": "📊 Проверка уровня",
                     "loader": "📦 Грузчик",
                     "stop": "⏸ Без задачи",
                 }
@@ -2245,6 +2247,7 @@ class TelegramBotController:
                     types.InlineKeyboardButton("📦 Грузчик", callback_data=f"set_task:{bid}:{page}:loader", style="success")
                 )
                 markup.row(
+                    types.InlineKeyboardButton("📊 Проверка уровня", callback_data=f"set_task:{bid}:{page}:level_check", style="primary"),
                     types.InlineKeyboardButton("⏹ Снять задачу", callback_data=f"set_task:{bid}:{page}:stop", style="danger")
                 )
                 markup.row(types.InlineKeyboardButton("⬅️ Назад", callback_data=f"bot_view:{bid}:{page}", style="primary"))

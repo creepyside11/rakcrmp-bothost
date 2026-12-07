@@ -63,6 +63,7 @@ from logic.events import emitter
 from logic import account_log
 from logic.bot_tasks import (LevelGrinderTask, LevelRunnerTask, QuestMasterTask,
                              MinerTask, FactoryTask, BusDriverTask)
+from logic.level_check import LevelCheckTask, TASK_KEY as LEVEL_CHECK_TASK
 from tg_controller import TelegramBotController
 from runtime_paths import state_path
 
@@ -874,7 +875,8 @@ class BotInstance:
         # Движок качки сам ведёт бота в мир. Второй ensure в фоне начал бы
         # двигать ту же сессию своим warp_to_station — два потока на одного
         # бота дают откат позиции и пустой стрим.
-        if getattr(self, "_lvl_engine_active", False):
+        if (getattr(self, "_lvl_engine_active", False)
+                or getattr(self, "default_task_name", "") == LEVEL_CHECK_TASK):
             return False
         self._real_world_checked = True
         try:
@@ -1269,7 +1271,8 @@ class BotInstance:
         который первым делом лезет в настройки безопасности, — это и есть
         тот признак, за который античит кикает кодом 25.
         """
-        if self.stopping or self.is_banned or not getattr(self, 'stats_enabled', True):
+        if (self.stopping or self.is_banned or not getattr(self, 'stats_enabled', True)
+                or getattr(self, "default_task_name", "") == LEVEL_CHECK_TASK):
             return
         if not (self.session and self.session.connected):
             return
@@ -1552,11 +1555,17 @@ class BotInstance:
             self.active_task = FarmTask(self)
             self.active_task.start()
             return "Бот сборщика урожая запущен"
+        elif task_type == LEVEL_CHECK_TASK:
+            if not (self.session and self.session.connected and "В игре" in self.status):
+                return "Проверка уровня начнётся после входа"
+            self.active_task = LevelCheckTask(self)
+            self.active_task.start()
+            return "Проверка уровня запущена"
         elif task_type in ("stop", "none", "off"):
             return "Авто-задача остановлена"
         else:
             return ("Неизвестный тип задачи. Доступно: 'lvl', 'lvl_old', 'quest', "
-                "'mine', 'factory', 'bus', 'farm', 'stop'")
+                "'mine', 'factory', 'bus', 'farm', 'level_check', 'stop'")
 
     def stop(self, banned: bool = False):
         with getattr(self, "_connection_lock", nullcontext()):
@@ -2123,7 +2132,11 @@ class BotManager:
                 b.stats_next_at = 0.0
                 b.stats_pending = False
                 b.add_log("Подключение установлено, мир загружен")
-                if b.default_task_name and not b.active_task and getattr(b, "lua_spawn_control", False) is not True:
+                task = b.active_task
+                needs_task = task is None or (
+                    isinstance(task, LevelCheckTask) and task.session is not b.session
+                )
+                if b.default_task_name and needs_task and getattr(b, "lua_spawn_control", False) is not True:
                     b.set_task(b.default_task_name)
 
         @emitter.on("onSpawn")
@@ -2341,7 +2354,7 @@ class BotManager:
                     # Также форматы: "2 lvl", "2/8 exp"
                     stats = parse_stats(info)
                     found_lvl = stats["level"]
-                    if stats["money"]:
+                    if stats["money"] is not None:
                         b.money = int(stats["money"])
 
                     if found_lvl:
@@ -2617,6 +2630,11 @@ class BotManager:
         def _on_receive_json(bot_obj, interface_id, json_data, *args, **kwargs):
             b = self._find_bot_by_session_or_api(bot_obj)
             if not b:
+                return
+            if getattr(b, "default_task_name", "") == LEVEL_CHECK_TASK:
+                task = b.active_task
+                if isinstance(task, LevelCheckTask):
+                    task.on_receive_json(interface_id, json_data)
                 return
             if os.environ.get("BR_TRACE_JSON"):
                 try:
@@ -4210,7 +4228,7 @@ def print_help():
   /vpn ping                         - Перепроверить все узлы сейчас
   /vpn use <узел> [ID|all]          - Применить прокси к ботам
   /proxy <ID|all> <узел|none>       - Прокси конкретному боту
-  /task <lvl|quest|mine|factory|bus|farm|stop> [ID] - Назначить задачу боту
+  /task <lvl|quest|mine|factory|bus|farm|level_check|stop> [ID] - Назначить задачу боту
   /lua help                          - Lua-скрипты и загрузчик
   /luatest list                      - тестовые Lua-скрипты
   /luatest run <файл.lua> [события.json] - офлайн-полигон
@@ -4328,7 +4346,8 @@ def interactive_menu(manager: BotManager):
                     print("  4. Бот Завод (аренда скутера, сырье, станок с ползунком, авто-перезабор при браке)")
                     print("  5. Бот Автобусник (проверка/сдача на кат. D, рейс в Арзамасе, бессмертие, объезд)")
                     print("  6. Выключить авто-режим (Ручное управление)")
-                    t_choice = input("Режим (1-6): ").strip()
+                    print("  7. Проверка уровня")
+                    t_choice = input("Режим (1-7): ").strip()
                     if t_choice == "1":
                         res = target_b.set_task("lvl")
                         print(f"[+] Бот #{bid}: {res}")
@@ -4347,6 +4366,9 @@ def interactive_menu(manager: BotManager):
                     elif t_choice == "6":
                         res = target_b.set_task("stop")
                         print(f"[*] Бот #{bid}: {res}")
+                    elif t_choice == "7":
+                        res = target_b.set_task(LEVEL_CHECK_TASK)
+                        print(f"[+] Бот #{bid}: {res}")
             elif choice == "7":
                 manager.list_bots()
                 b_str = input("Введите ID бота для просмотра логов: ").strip()

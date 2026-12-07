@@ -4,7 +4,7 @@ const TG = window.Telegram?.WebApp;
 const VIEW_NAMES = { accounts: 'Аккаунты', proxy: 'Прокси', create: 'Добавить', more: 'Настройки' };
 const TASK_NAMES = {
   lvl: 'Прокачка', quest: 'Квесты', mine: 'Шахта', factory: 'Завод',
-  bus: 'Автобус', farm: 'Ферма', stop: 'Без задачи',
+  bus: 'Автобус', farm: 'Ферма', level_check: 'Проверка уровня', stop: 'Без задачи',
 };
 const STATUS_LABELS = {
   game: 'В игре', connecting: 'Подключение', offline: 'Остановлен',
@@ -373,7 +373,7 @@ async function onSwitchProject() {
 
 function fillForms() {
   const servers = (S.config && S.config.servers) || [];
-  const tasks = (S.config && S.config.tasks) || ['lvl', 'quest', 'mine', 'factory', 'bus', 'farm', 'stop'];
+  const tasks = S.config?.tasks || Object.keys(TASK_NAMES);
   const serverSel = $('#c-server');
   const server = serverSel.value;
   serverSel.replaceChildren(...(servers.length ? servers.map(value => new Option(value, value))
