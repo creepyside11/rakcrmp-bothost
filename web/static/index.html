@@ -9,7 +9,9 @@
   <link rel="icon" href="/art/rakcrmp.webp" type="image/webp">
   <link rel="stylesheet" href="/style.css?v=garage-5">
   <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
-  <script src="/app.js?v=garage-6" defer></script>
+  <link rel="stylesheet" href="/lua-studio.css?v=1">
+  <script src="/lua-studio.js?v=1" defer></script>
+  <script src="/app.js?v=garage-7" defer></script>
 </head>
 <body>
   <div id="gate" class="gate">
@@ -44,6 +46,7 @@
         <button class="dock-btn on" data-view="accounts" aria-current="page"><span class="nav-glyph glyph-fleet" aria-hidden="true"></span>Аккаунты</button>
         <button class="dock-btn" data-view="proxy"><span class="nav-glyph glyph-network" aria-hidden="true"></span>Прокси</button>
         <button class="dock-btn" data-view="create"><span class="nav-glyph glyph-add" aria-hidden="true"></span>Добавить</button>
+        <button class="dock-btn" data-view="lua"><span class="nav-glyph glyph-lua" aria-hidden="true">&lt;/&gt;</span>Lua</button>
         <button class="dock-btn" data-view="more"><span class="nav-glyph glyph-settings" aria-hidden="true"></span>Настройки</button>
       </nav>
       <a class="rail-link" href="/manual.html"><span class="nav-glyph glyph-console" aria-hidden="true"></span>Ручной режим <span aria-hidden="true">›</span></a>
@@ -176,6 +179,72 @@
         </form>
       </section>
 
+      <section class="view studio-view" data-view="lua" aria-labelledby="studio-title" hidden>
+        <header class="studio-header">
+          <div>
+            <h1 id="studio-title">Студия Lua</h1>
+            <p id="studio-model" class="studio-model">Загрузка настроек ИИ…</p>
+          </div>
+          <div class="studio-project-actions">
+            <label class="studio-project-label" for="studio-project">Проект</label>
+            <select id="studio-project"></select>
+            <button type="button" class="btn" id="studio-new" aria-expanded="false" aria-controls="studio-create">Новый проект</button>
+          </div>
+        </header>
+        <form class="studio-create" id="studio-create" hidden>
+          <label class="fld"><span>Название проекта</span><input id="studio-name" maxlength="70" required placeholder="Например, обработка маршрута"></label>
+          <button type="submit" class="btn btn-solid">Создать</button>
+          <button type="button" class="btn" id="studio-cancel">Отмена</button>
+        </form>
+        <div class="studio-feedback">
+          <div class="studio-status" id="studio-status" role="status" hidden></div>
+          <button type="button" class="btn btn-sm" id="studio-reload" hidden>Обновить проект</button>
+        </div>
+        <div class="studio-empty" id="studio-empty" hidden>
+          <h2>Создай проект Lua</h2>
+          <p>Попроси агента написать скрипт или вставь свой код и приложи материалы для доработки.</p>
+          <button type="button" class="btn btn-solid" id="studio-first">Создать проект</button>
+        </div>
+        <div class="studio-grid" id="studio-workspace" hidden>
+          <div class="studio-card studio-conversation">
+            <div class="studio-card-head"><h2>Чат с агентом</h2></div>
+            <div class="studio-messages" id="studio-messages" role="log" aria-label="Переписка с агентом"></div>
+            <div class="studio-attachments">
+              <div class="studio-attach-head">
+                <h3>Вложения</h3>
+                <label class="btn btn-sm studio-upload" for="studio-files">Прикрепить</label>
+                <input type="file" id="studio-files" class="studio-file-input" multiple
+                       accept=".lua,.txt,.log,.json,.jsonl,.md,.csv,.yml,.yaml,.toml,.pcap,.pcapng,.png,.jpg,.jpeg,.webp">
+              </div>
+              <ul id="studio-attachments"></ul>
+              <p class="studio-file-help">PCAP передаётся модели в виде сводки. Два последних скриншота отправляются с сообщением. Лимиты на файл — 12 МБ для PCAP, 2 МБ для скриншота, 128 КБ для текста.</p>
+            </div>
+            <form class="studio-composer" id="studio-chat">
+              <textarea id="studio-message" rows="3" maxlength="6000" required aria-label="Сообщение для агента" placeholder="Напиши, что сделать со скриптом…"></textarea>
+              <button type="submit" class="btn btn-solid" id="studio-send">Отправить</button>
+            </form>
+          </div>
+          <div class="studio-card studio-editor">
+            <div class="studio-card-head">
+              <h2>Черновик Lua</h2>
+              <span class="studio-saved" id="studio-saved">Сохранён</span>
+            </div>
+            <textarea id="studio-code" aria-label="Код Lua" wrap="off" spellcheck="false"
+                      autocorrect="off" autocapitalize="off" maxlength="96000" placeholder="-- Здесь появится код Lua"></textarea>
+            <div class="studio-code-actions">
+              <button type="button" class="btn" id="studio-save">Сохранить</button>
+              <button type="button" class="btn" id="studio-check">Проверить синтаксис</button>
+              <button type="button" class="btn btn-solid" id="studio-download">Скачать .lua</button>
+            </div>
+            <div class="studio-status studio-code-status" id="studio-code-status" role="status" hidden></div>
+            <div class="studio-versions">
+              <select id="studio-versions" aria-label="История версий"></select>
+              <button type="button" class="btn btn-sm" id="studio-restore">Восстановить</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <section class="view" data-view="more" aria-labelledby="settings-title" hidden>
         <div class="hero hero-routes hero-compact">
           <div class="hero-content"><h1 id="settings-title">Настройки</h1></div>
@@ -219,6 +288,7 @@
       <button class="dock-btn on" data-view="accounts" aria-current="page"><span class="nav-glyph glyph-fleet" aria-hidden="true"></span>Аккаунты</button>
       <button class="dock-btn" data-view="proxy"><span class="nav-glyph glyph-network" aria-hidden="true"></span>Прокси</button>
       <button class="dock-btn" data-view="create"><span class="nav-glyph glyph-add" aria-hidden="true"></span>Добавить</button>
+      <button class="dock-btn" data-view="lua"><span class="nav-glyph glyph-lua" aria-hidden="true">&lt;/&gt;</span>Lua</button>
       <button class="dock-btn" data-view="more"><span class="nav-glyph glyph-settings" aria-hidden="true"></span>Настройки</button>
     </nav>
   </div>

@@ -1,7 +1,7 @@
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const TG = window.Telegram?.WebApp;
-const VIEW_NAMES = { accounts: 'Аккаунты', proxy: 'Прокси', create: 'Добавить', more: 'Настройки' };
+const VIEW_NAMES = { accounts: 'Аккаунты', proxy: 'Прокси', create: 'Добавить', lua: 'Студия Lua', more: 'Настройки' };
 const TASK_NAMES = {
   lvl: 'Прокачка', quest: 'Квесты', mine: 'Шахта', factory: 'Завод',
   bus: 'Автобус', farm: 'Ферма', level_check: 'Проверка уровня', stop: 'Без задачи',
@@ -49,6 +49,7 @@ async function request(path, body, signal) {
 
 const api = (path, body = {}, signal) => request('/api/' + path, body, signal);
 const getJSON = (path) => request(path);
+const luaStudio = makeLuaStudio({ get: (path, signal) => request(path, undefined, signal), post: api });
 
 function esc(value) {
   return String(value ?? '').replace(/[&<>"']/g, (char) => (
@@ -173,6 +174,7 @@ function showGateError(message = '') {
 }
 
 async function showGate({ resume = false, message = '' } = {}) {
+  luaStudio.reset();
   clearInterval(S.timer);
   S.timer = null;
   S.token = null;
@@ -1374,6 +1376,7 @@ function showView(name) {
     if (name === 'accounts') renderBots();
     if (name === 'proxy') loadVpn();
     if (name === 'more') loadSettings();
+    if (name === 'lua') luaStudio.open();
   }
 }
 

@@ -42,6 +42,7 @@ if ROOT not in sys.path:
 
 from logic import web_bridge  # noqa: E402
 from web.auth import Auth  # noqa: E402
+from web.lua_studio import LuaStudio, MAX_BODY as MAX_STUDIO_BODY, StudioError  # noqa: E402
 from web import tg_auth  # noqa: E402
 from web import license as license_check  # noqa: E402
 
@@ -90,6 +91,7 @@ class App:
         self.auth = auth
         self.hosted = hosted
         self.password_login = password_login
+        self.lua_studio = LuaStudio()
         # Разрешённые попытки входа: без этого пароль можно перебирать.
         self._attempts: dict[str, list[float]] = {}
         self._lock = threading.Lock()
@@ -244,6 +246,9 @@ class Handler(BaseHTTPRequestHandler):
                         "password_login": self.app.password_login,
                         "key_login": not self.app.hosted})
             return
+        if path == "/api/lua-studio" or path.startswith("/api/lua-studio/"):
+            self._studio(path)
+            return
         if path == "/api/state":
             if not self._authed():
                 self._json({"error": "нужен вход"}, 401)
@@ -278,6 +283,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         path = self.path.split("?", 1)[0]
         ip = self.client_address[0]
+
+        if path == "/api/lua-studio" or path.startswith("/api/lua-studio/"):
+            self._studio(path)
+            return
 
         if path == "/api/tg":
             if not self.app.allow_attempt(ip):
@@ -358,6 +367,50 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         self._json({"error": "не найдено"}, 404)
+
+    def _studio(self, path: str) -> None:
+        if not self._authed():
+            self._json({"error": "нужен вход"}, 401)
+            return
+        studio = self.app.lua_studio
+        action = path.removeprefix("/api/lua-studio").removeprefix("/")
+        try:
+            if self.command == "GET":
+                result = studio.get(action) if action else studio.list_projects()
+            else:
+                result = studio.post(action, self._studio_body(action))
+        except StudioError as error:
+            self._json({"error": str(error)}, error.status)
+            return
+        except (OSError, ValueError):
+            self.log_error("Lua Studio could not process %s", self.command)
+            self._json({"error": "Не удалось обработать запрос студии."}, 500)
+            return
+        self._json(result)
+
+    def _studio_body(self, action: str) -> dict:
+        if self.headers.get_content_type() != "application/json":
+            raise StudioError("Ожидается запрос JSON.", 415)
+        limit = MAX_STUDIO_BODY if action == "upload" else 600_000
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            raise StudioError("Некорректный размер запроса.") from None
+        if not 0 < length <= limit:
+            raise StudioError("Пустой или слишком большой запрос.", 413)
+        timeout = self.connection.gettimeout()
+        try:
+            self.connection.settimeout(20)
+            body = json.loads(self.rfile.read(length))
+        except (ValueError, RecursionError):
+            raise StudioError("Некорректный JSON.") from None
+        except TimeoutError:
+            raise StudioError("Загрузка запроса прервалась.", 408) from None
+        finally:
+            self.connection.settimeout(timeout)
+        if not isinstance(body, dict):
+            raise StudioError("Ожидается объект JSON.")
+        return body
 
     # --- мост ---------------------------------------------------------
 

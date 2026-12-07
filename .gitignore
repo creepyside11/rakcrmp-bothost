@@ -79,6 +79,7 @@ _run_murmansk_loop.sh
 
 # Per-account Lua state, never commit user data
 /lua_data/
+/lua_studio/
 /data/
 /.venv/
 /ai_config.json
