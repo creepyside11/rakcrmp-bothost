@@ -1353,6 +1353,58 @@ async function loadSettings() {
     if (S.view !== 'more') return;
     if (result.base_password && document.activeElement !== $('#s-pass')) $('#s-pass').value = result.base_password;
     if (result.default_task && document.activeElement !== $('#s-task')) $('#s-task').value = result.default_task;
+    renderCaptchaSettings(result.captcha_ai || {});
+  } catch (error) {
+    fail(error);
+  }
+}
+
+// Капча через ИИ: общие настройки бота. Токен панель не показывает —
+// поле остаётся пустым, пока не введёшь новый.
+function renderCaptchaSettings(ai) {
+  if (document.activeElement !== $('#ai-url')) $('#ai-url').value = ai.base_url || '';
+  if (document.activeElement !== $('#ai-model')) $('#ai-model').value = ai.model || '';
+  $('#ai-enabled').checked = ai.enabled !== false;
+  $('#ai-media').checked = ai.media !== false;
+  $('#ai-key-state').textContent = ai.has_key
+    ? `Токен сохранён: ${ai.key_hint || '••••'}. Новый ввод заменит его.`
+    : 'Токен не задан.';
+  $('#ai-clear-key').hidden = !ai.has_key;
+}
+
+async function onCaptchaSettings(event) {
+  event.preventDefault();
+  const button = $('button[type=submit]', event.currentTarget);
+  button.disabled = true;
+  const body = {
+    captcha_ai_enabled: $('#ai-enabled').checked,
+    captcha_ai_media: $('#ai-media').checked,
+    captcha_ai_base_url: $('#ai-url').value.trim(),
+    captcha_ai_model: $('#ai-model').value.trim(),
+  };
+  const key = $('#ai-key').value.trim();
+  if (key) body.captcha_ai_api_key = key;
+  try {
+    const response = await api('settings', body);
+    $('#ai-key').value = '';
+    renderCaptchaSettings(response.result?.captcha_ai || {});
+    good('Настройки ИИ сохранены');
+  } catch (error) {
+    fail(error);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function clearCaptchaKey() {
+  const sure = await choose('Стереть API-токен?', [
+    { label: 'Да, стереть', value: true },
+  ], { hint: 'Пока не задашь новый, капча через ИИ решаться не будет. Текст из пакета и оператор остаются.' });
+  if (!sure) return;
+  try {
+    const response = await api('settings', { captcha_ai_clear_key: true });
+    renderCaptchaSettings(response.result?.captcha_ai || {});
+    good('Токен стёрт');
   } catch (error) {
     fail(error);
   }
@@ -1533,6 +1585,8 @@ function wire() {
   $('#c-count').oninput = updateCreateMode;
   $('#create-form').onsubmit = onCreate;
   $('#settings-form').onsubmit = onSettings;
+  $('#captcha-form').onsubmit = onCaptchaSettings;
+  $('#ai-clear-key').onclick = clearCaptchaKey;
   $('#p-go').onclick = onSwitchProject;
   $('#btn-logout').onclick = async () => {
     try {

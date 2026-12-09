@@ -169,9 +169,10 @@ class FarmRunner:
         self.pickup = pickup or _default_pickup
         self.answer = answer or self._send_menu_answer
         self.log = log or (lambda msg: None)
-        self.captcha_chain = captcha_chain or captcha_mod.SolverChain(
-            [captcha_mod.PacketTextSolver()]
-        )
+        # Тот же порядок, что в шахте: текст из пакета, потом картинка
+        # через настроенную vision-модель. Раньше здесь был только
+        # PacketTextSolver, и капча-картинка на ферме не решалась вовсе.
+        self.captcha_chain = captcha_chain or captcha_mod.default_chain(log=self.log)
         self.on_minigame = on_minigame
         self.arrive_radius = float(arrive_radius)
 

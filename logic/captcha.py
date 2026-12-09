@@ -21,6 +21,7 @@ from __future__ import annotations
 import os
 import re
 import time
+from urllib.parse import urlsplit
 
 KIND_PACKET_TEXT = "packet_text"
 KIND_TEXTURE = "texture_image"
@@ -54,6 +55,24 @@ CAPTCHA_TITLES = (
     "Капча",
     "Подтверждение",
 )
+
+# Диалоговая капча иногда кладёт картинку ссылкой прямо в текст окна.
+# Такие ссылки отдаём vision-модели — иначе остаётся только оператор.
+_URL_RE = re.compile(r"https?://[^\s\"'<>]+", re.IGNORECASE)
+_IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".gif")
+
+
+def image_url_from(*values):
+    """Найти ссылку на картинку среди строк диалога. None — не нашли."""
+    for value in values:
+        if not isinstance(value, str) or "http" not in value.lower():
+            continue
+        for match in _URL_RE.finditer(value):
+            url = match.group(0).rstrip(").,;!?")
+            path = urlsplit(url).path.lower()
+            if path.endswith(_IMAGE_SUFFIXES) or "captcha" in url.lower():
+                return url
+    return None
 
 
 class CaptchaChallenge:
@@ -144,6 +163,20 @@ def from_dialog(dialog_id, title, info, button1="", button2=""):
     if not looks_like_captcha_title(title) and not looks_like_captcha_title(info):
         return None
 
+    raw = {"title": title, "info": info, "button1": button1, "button2": button2}
+
+    # Ссылка на картинку важнее текста: буквы в info может быть описанием
+    # («Введите текст с картинки»), а не ответом.
+    url = image_url_from(title, info, button1, button2)
+    if url:
+        return CaptchaChallenge(
+            KIND_IMAGE_URL,
+            image_url=url,
+            source="dialog.url",
+            dialog_id=_safe_int(dialog_id),
+            raw=raw,
+        )
+
     for field, value in (
         ("title", title),
         ("info", info),
@@ -157,14 +190,14 @@ def from_dialog(dialog_id, title, info, button1="", button2=""):
                 text=cleaned,
                 source=f"dialog.{field}",
                 dialog_id=_safe_int(dialog_id),
-                raw={"title": title, "info": info, "button1": button1, "button2": button2},
+                raw=raw,
             )
 
     return CaptchaChallenge(
         KIND_MANUAL,
         source="dialog.unknown",
         dialog_id=_safe_int(dialog_id),
-        raw={"title": title, "info": info, "button1": button1, "button2": button2},
+        raw=raw,
     )
 
 

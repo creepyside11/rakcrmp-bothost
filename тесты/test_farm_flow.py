@@ -266,6 +266,32 @@ class FarmCaptchaTests(unittest.TestCase):
         runner.step()  # -> captcha
         return bot, runner
 
+    def test_default_chain_has_vision_solver(self):
+        """Ферма больше не застревает на капче-картинке: в цепочке есть ИИ."""
+        _, runner = self._runner_at_captcha()
+        self.assertEqual([solver.name for solver in runner.captcha_chain.solvers],
+                         ["packet_text", "openai_vision"])
+
+    def test_dialog_image_url_goes_to_vision_solver(self):
+        bot, runner = self._runner_at_captcha()
+        seen = []
+
+        class Solver:
+            name = "vision"
+
+            def solve(self, challenge):
+                seen.append(challenge.kind)
+                return "ab12"
+
+        runner.captcha_chain = farm_mod.captcha_mod.SolverChain([Solver()])
+        runner.on_dialog(0, 3, "ПРОВЕРКА",
+                         "Введите текст с картинки: https://cdn.example/c.png",
+                         "Готово", "")
+        state, _ = runner.step()
+        self.assertEqual(seen, [farm_mod.captcha_mod.KIND_IMAGE_URL])
+        self.assertEqual(state, farm_mod.S_TO_WORK)
+        self.assertEqual(bot.session.answers[-1]["text"], "ab12")
+
     def test_captcha_with_text_is_solved_from_packet(self):
         bot, runner = self._runner_at_captcha()
         runner.on_dialog(0, 3, "ПРОВЕРКА", "tdHx", "Готово", "")

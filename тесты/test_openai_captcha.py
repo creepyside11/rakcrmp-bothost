@@ -92,4 +92,38 @@ class VisionTests(unittest.TestCase):
         chain=default_chain()
         self.assertEqual([item.name for item in chain.solvers],['packet_text','openai_vision'])
 
+    def test_media_flag_blocks_the_provider(self):
+        """Медиа выключено — картинка не уходит, запроса нет."""
+        self.assertIsNone(self.solve(media=False))
+        self.assertEqual(self.calls, [])
+
+    def test_solver_respects_media_and_enabled(self):
+        cfg = {'enabled': True, 'media': False, 'base_url': 'https://example.com/v1',
+               'api_token': 'k', 'model': 'm'}
+        challenge = CaptchaChallenge(KIND_IMAGE_URL, image=PNG,
+                                     image_url='https://example.com/c.png')
+        with patch('logic.openai_captcha.captcha_settings', return_value=cfg):
+            self.assertIsNone(OpenAICaptchaSolver().solve(challenge))
+        self.assertIn('изображени', (challenge.error or '').lower())
+
+        cfg['enabled'] = False
+        cfg['media'] = True
+        challenge = CaptchaChallenge(KIND_IMAGE_URL, image=PNG,
+                                     image_url='https://example.com/c.png')
+        with patch('logic.openai_captcha.captcha_settings', return_value=cfg):
+            self.assertIsNone(OpenAICaptchaSolver().solve(challenge))
+        self.assertIn('выключено', (challenge.error or '').lower())
+
+    def test_stored_settings_are_used_when_args_missing(self):
+        """Аргументы не переданы — берём Base URL, ключ и модель из настроек."""
+        cfg = {'enabled': True, 'media': True, 'base_url': 'https://example.com/v1',
+               'api_token': 'private-test-key', 'model': 'vision-model'}
+        with patch('logic.openai_captcha.captcha_settings', return_value=cfg):
+            self.assertEqual(
+                solve_bytes(PNG, log=self.logs.append, client_factory=self.factory), 'aB29')
+        self.assertEqual(str(self.calls[0].url), 'https://example.com/v1/chat/completions')
+        data = json.loads(self.calls[0].content)
+        self.assertEqual(data['model'], 'vision-model')
+
+
 if __name__ == '__main__': unittest.main()

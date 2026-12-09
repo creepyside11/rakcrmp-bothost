@@ -7,11 +7,11 @@
   <meta name="color-scheme" content="dark">
   <title>RakCRMP</title>
   <link rel="icon" href="/art/rakcrmp.webp" type="image/webp">
-  <link rel="stylesheet" href="/style.css?v=garage-5">
+  <link rel="stylesheet" href="/style.css?v=garage-6">
   <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
   <link rel="stylesheet" href="/lua-studio.css?v=1">
   <script src="/lua-studio.js?v=1" defer></script>
-  <script src="/app.js?v=garage-7" defer></script>
+  <script src="/app.js?v=garage-8" defer></script>
 </head>
 <body>
   <div id="gate" class="gate">
@@ -261,6 +261,20 @@
             <label class="fld"><span>Базовый пароль</span><input id="s-pass" type="password" autocomplete="new-password"></label>
             <label class="fld"><span>Задача по умолчанию</span><select id="s-task"></select></label>
             <button class="btn btn-solid" type="submit">Сохранить</button>
+          </form>
+          <form class="card form" id="captcha-form">
+            <h2>Капча ИИ · медиа</h2>
+            <label class="fld"><span>Base URL</span><input id="ai-url" type="url" inputmode="url" placeholder="https://api.openai.com/v1" autocomplete="off" spellcheck="false"></label>
+            <label class="fld"><span>API-токен</span><input id="ai-key" type="password" autocomplete="new-password" spellcheck="false" placeholder="сохранённый токен не показывается"></label>
+            <label class="fld"><span>ID модели с поддержкой изображений</span><input id="ai-model" placeholder="gpt-4o-mini" autocomplete="off" spellcheck="false"></label>
+            <label class="fld fld-check"><input id="ai-enabled" type="checkbox"><span>Распознавать капчу через ИИ</span></label>
+            <label class="fld fld-check"><input id="ai-media" type="checkbox"><span>Отправлять картинку модели (медиа)</span></label>
+            <p class="hint" id="ai-key-state">Токен не задан.</p>
+            <p class="hint">Одна настройка на бота: ферма, шахта и капча-картинка используют её сразу, без перезапуска. Токен в ответах панели не отдаётся.</p>
+            <div class="btn-row">
+              <button class="btn btn-solid" type="submit">Сохранить ИИ</button>
+              <button class="btn btn-danger" type="button" id="ai-clear-key">Стереть токен</button>
+            </div>
           </form>
           <div class="card form">
             <h2>Доступ</h2>

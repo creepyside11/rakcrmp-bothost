@@ -1,6 +1,8 @@
 """Настройки бота, которые задаются из Telegram и переживают перезапуск.
 
-Пока это пароль по умолчанию для новых аккаунтов и задача по умолчанию.
+Здесь лежат пароль по умолчанию для новых аккаунтов, задача по умолчанию
+и настройки капчи через ИИ (Base URL, токен, модель, медиа-вход). Те же
+настройки читает мини-приложение — второй копии в другом файле нет.
 
 Зачем пароль отдельной настройкой. При автозамене забаненного аккаунта
 новый создавался с паролем старого, а при массовой регистрации пароль
@@ -15,7 +17,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
+from urllib.parse import urlsplit
+
 from runtime_paths import state_path
 
 SETTINGS_FILE = state_path("bot_settings.json")
@@ -29,6 +34,30 @@ KNOWN_TASKS = ("lvl", "quest", "mine", "factory", "bus", "farm", "level_check", 
 # Пароль по умолчанию. Он же подставляется в мастер массовой регистрации,
 # если человек не ввёл свой.
 DEFAULT_PASSWORD = "55337q"
+
+# Капча-картинка через ИИ. Модель должна принимать изображения (Chat
+# Completions + image_url), поэтому Base URL по умолчанию — OpenAI.
+DEFAULT_CAPTCHA_BASE_URL = "https://api.openai.com/v1"
+
+# Модель и деньги не проверяются на «похожесть»: список провайдеров и их
+# идентификаторов не помещается в константу. Проверяем только форму.
+_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$")
+
+
+def clean_captcha_base_url(value: str) -> str:
+    """Проверить Base URL. Пустая строка — «взять из окружения».
+
+    Только HTTPS и без учётных данных: по этому адресу уходит ключ и
+    картинка капчи, и http/встроенный логин утекли бы в открытом виде.
+    """
+    value = (value or "").strip().rstrip("/")
+    if not value:
+        return ""
+    parts = urlsplit(value)
+    if (parts.scheme != "https" or not parts.hostname or parts.username
+            or parts.password or parts.query or parts.fragment):
+        raise ValueError("Base URL должен быть HTTPS-адресом без логина и параметров")
+    return value
 
 
 class Settings:
@@ -48,6 +77,14 @@ class Settings:
             # "pool" — взять рабочий узел из пула; "none" — своё IP;
             # иначе это готовая строка прокси или имя сохранённого.
             "replace_proxy": "inherit",
+            # Капча-картинка через ИИ. Пустые base_url/model/ключ означают
+            # «взять из CAPTCHA_* в окружении или .env» — старые установки
+            # продолжают работать без переноса настроек.
+            "captcha_ai_enabled": True,
+            "captcha_ai_media": True,
+            "captcha_ai_base_url": "",
+            "captcha_ai_api_key": "",
+            "captcha_ai_model": "",
         }
         self.load()
 
@@ -66,7 +103,9 @@ class Settings:
             return
         with self._lock:
             for key in ("base_password", "default_task", "batch_limit",
-                        "replace_proxy"):
+                        "replace_proxy", "captcha_ai_enabled",
+                        "captcha_ai_media", "captcha_ai_base_url",
+                        "captcha_ai_api_key", "captcha_ai_model"):
                 if key in data:
                     self._data[key] = data[key]
 
@@ -139,6 +178,83 @@ class Settings:
         with self._lock:
             self._data["batch_limit"] = number
         self.save()
+
+    # --- капча через ИИ -------------------------------------------------
+
+    @property
+    def captcha_ai_enabled(self) -> bool:
+        with self._lock:
+            return bool(self._data.get("captcha_ai_enabled", True))
+
+    @captcha_ai_enabled.setter
+    def captcha_ai_enabled(self, value) -> None:
+        with self._lock:
+            self._data["captcha_ai_enabled"] = bool(value)
+        self.save()
+
+    @property
+    def captcha_ai_media(self) -> bool:
+        """Отправлять ли саму картинку модели (vision-вход)."""
+        with self._lock:
+            return bool(self._data.get("captcha_ai_media", True))
+
+    @captcha_ai_media.setter
+    def captcha_ai_media(self, value) -> None:
+        with self._lock:
+            self._data["captcha_ai_media"] = bool(value)
+        self.save()
+
+    @property
+    def captcha_ai_base_url(self) -> str:
+        with self._lock:
+            return str(self._data.get("captcha_ai_base_url") or "").strip()
+
+    @captcha_ai_base_url.setter
+    def captcha_ai_base_url(self, value: str) -> None:
+        value = clean_captcha_base_url(value)
+        with self._lock:
+            self._data["captcha_ai_base_url"] = value
+        self.save()
+
+    @property
+    def captcha_ai_api_key(self) -> str:
+        with self._lock:
+            return str(self._data.get("captcha_ai_api_key") or "").strip()
+
+    @captcha_ai_api_key.setter
+    def captcha_ai_api_key(self, value: str) -> None:
+        value = (value or "").strip()
+        if len(value) > 4096:
+            raise ValueError("Ключ длиннее 4096 символов — это не ключ")
+        with self._lock:
+            self._data["captcha_ai_api_key"] = value
+        self.save()
+
+    @property
+    def captcha_ai_model(self) -> str:
+        with self._lock:
+            return str(self._data.get("captcha_ai_model") or "").strip()
+
+    @captcha_ai_model.setter
+    def captcha_ai_model(self, value: str) -> None:
+        value = (value or "").strip()
+        if value and not _MODEL_RE.match(value):
+            raise ValueError("ID модели: латиница, цифры и . _ : / -")
+        with self._lock:
+            self._data["captcha_ai_model"] = value
+        self.save()
+
+    def captcha_ai_public(self) -> dict:
+        """Настройки капчи для интерфейсов. Ключ наружу не отдаётся."""
+        key = self.captcha_ai_api_key
+        return {
+            "enabled": self.captcha_ai_enabled,
+            "media": self.captcha_ai_media,
+            "base_url": self.captcha_ai_base_url,
+            "model": self.captcha_ai_model,
+            "has_key": bool(key),
+            "key_hint": ("…" + key[-4:]) if key else "",
+        }
 
     # --- удобства ---
 

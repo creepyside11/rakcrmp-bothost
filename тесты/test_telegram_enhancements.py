@@ -10,6 +10,7 @@ from unittest import mock
 import bot as botmod
 import tg_controller as tg
 from logic import lua_runtime, lua_telegram, lua_log, system_resources
+from logic.settings import Settings
 from test_telegram_lua import FakeTelegram
 from test_reconnect import make_bot
 
@@ -105,3 +106,58 @@ class Persistence(unittest.TestCase):
                 self.assertFalse(b.stats_enabled);self.assertEqual(b.stats_interval(),900);self.assertFalse(b.auto_reconnect);self.assertEqual(b.reconnect_min_delay,60)
                 manager.save_accounts(force=True);saved=json.loads(path.read_text())[0]
                 self.assertFalse(saved['stats_enabled']);self.assertEqual(saved['stats_interval_override'],900);self.assertFalse(saved['auto_reconnect']);self.assertEqual(saved['reconnect_min_delay'],60)
+
+
+class CaptchaAiMenu(unittest.TestCase):
+    """Экран «Капча ИИ · медиа» в Telegram пишет в те же настройки."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.settings = Settings(str(Path(self.tmp.name) / 'bot_settings.json'))
+        self.c = tg.TelegramBotController.__new__(tg.TelegramBotController)
+        self.c.admin_ids = [42]
+        self.c.user_states = {}
+        self.c.bot = FakeTelegram()
+        self.c.manager = NS(_lock=threading.RLock(), bots={},
+                            settings=self.settings, save_accounts=mock.Mock())
+        self.c._setup_handlers()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def call(self, data):
+        self.c.bot.callback(NS(
+            data=data, id='cb', from_user=NS(id=42),
+            message=NS(chat=NS(id=42, type='private'), message_id=1)))
+
+    def text(self, value):
+        message = NS(from_user=NS(id=42), chat=NS(id=42, type='private'),
+                     text=value)
+        self.c.bot.handlers['handle_user_text'](message)
+
+    def test_menu_toggles_and_saves_key(self):
+        self.call('captcha_ai_menu')
+        self.assertIn('Капча ИИ', self.c.bot.sent[-1][1])
+        self.call('captcha_ai_toggle')
+        self.assertFalse(self.settings.captcha_ai_enabled)
+        self.call('captcha_ai_media_toggle')
+        self.assertFalse(self.settings.captcha_ai_media)
+        self.call('captcha_ai_set_key')
+        self.assertEqual(self.c.user_states[42]['action'], 'captcha_ai_key')
+        self.text('sk-test')
+        self.assertEqual(self.settings.captcha_ai_api_key, 'sk-test')
+        self.assertNotIn(42, self.c.user_states)
+        self.assertNotIn('sk-test', str(self.c.bot.sent[-1][1]))
+
+    def test_bad_url_is_rejected_and_not_saved(self):
+        self.call('captcha_ai_set_url')
+        self.text('http://not-https.example')
+        self.assertIn('HTTPS', self.c.bot.replies[-1])
+        self.assertEqual(self.settings.captcha_ai_base_url, '')
+        self.assertNotIn(42, self.c.user_states)
+
+    def test_clear_key_button_removes_saved_key(self):
+        self.settings.captcha_ai_api_key = 'sk-drop'
+        self.call('captcha_ai_clear_key')
+        self.assertEqual(self.settings.captcha_ai_api_key, '')
+        self.assertNotIn('sk-drop', str(self.c.bot.sent[-1][1]))

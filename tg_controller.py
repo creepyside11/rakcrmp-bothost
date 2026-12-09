@@ -390,8 +390,72 @@ class TelegramBotController:
             markup.add(types.InlineKeyboardButton(
                 f"📦 Лимит партии: {settings.batch_limit}",
                 callback_data="set_batch_limit", style="primary"))
+            ai_state = "вкл" if settings.captcha_ai_enabled else "выкл"
+            media_state = "медиа" if settings.captcha_ai_media else "без медиа"
+            markup.add(types.InlineKeyboardButton(
+                f"🖼 Капча ИИ: {ai_state} · {media_state}",
+                callback_data="captcha_ai_menu", style="primary"))
         markup.add(types.InlineKeyboardButton(
             "⬅️ Назад в меню", callback_data="page:1", style="primary"))
+
+        if message_id is None:
+            self.bot.send_message(chat_id, text, reply_markup=markup)
+        else:
+            try:
+                self.bot.edit_message_text(
+                    text, chat_id=chat_id, message_id=message_id, reply_markup=markup)
+            except Exception:
+                self.bot.send_message(chat_id, text, reply_markup=markup)
+        if callback_id:
+            try:
+                self.bot.answer_callback_query(callback_id)
+            except Exception:
+                pass
+
+    def _render_captcha_ai(self, chat_id, message_id=None, callback_id=None):
+        """Экран настроек ИИ-капчи. Тот же раздел, что в мини-приложении."""
+        settings = getattr(self.manager, "settings", None)
+        markup = types.InlineKeyboardMarkup(row_width=1)
+        if settings is None:
+            text = ("<b>🖼 Капча ИИ · медиа</b>\n\n"
+                    "<i>Хранилище настроек не поднялось.</i>")
+        else:
+            cfg = settings.captcha_ai_public()
+            state = "включено" if cfg["enabled"] else "выключено"
+            media = "да" if cfg["media"] else "нет"
+            base = html.escape(cfg["base_url"]) or "<i>по умолчанию</i>"
+            model = html.escape(cfg["model"]) or "<i>не задана</i>"
+            key = html.escape(cfg["key_hint"]) if cfg["has_key"] else "<i>не задан</i>"
+            text = (
+                "<b>🖼 Капча ИИ · медиа</b>\n\n"
+                f"Распознавание: <b>{state}</b>\n"
+                f"Отправка картинки: <b>{media}</b>\n"
+                f"Base URL: <code>{base}</code>\n"
+                f"Модель: <code>{model}</code>\n"
+                f"API-токен: <code>{key}</code>\n\n"
+                "<i>Модель должна принимать изображения (vision): картинка "
+                "капчи уходит через Chat Completions. Без медиа решается "
+                "только текст из пакета. Настройка общая для бота, фермы и "
+                "мини-приложения и применяется без перезапуска.</i>"
+            )
+            markup.add(types.InlineKeyboardButton(
+                f"{'⏸ Выключить' if cfg['enabled'] else '▶️ Включить'} распознавание",
+                callback_data="captcha_ai_toggle", style="primary"))
+            markup.add(types.InlineKeyboardButton(
+                f"🖼 Медиа: {'включено' if cfg['media'] else 'выключено'}",
+                callback_data="captcha_ai_media_toggle", style="primary"))
+            markup.add(types.InlineKeyboardButton(
+                "🌐 Base URL", callback_data="captcha_ai_set_url", style="primary"))
+            markup.add(types.InlineKeyboardButton(
+                "🤖 ID модели", callback_data="captcha_ai_set_model", style="primary"))
+            markup.add(types.InlineKeyboardButton(
+                "🔑 API-токен", callback_data="captcha_ai_set_key", style="primary"))
+            if cfg["has_key"]:
+                markup.add(types.InlineKeyboardButton(
+                    "🗑 Стереть токен",
+                    callback_data="captcha_ai_clear_key", style="danger"))
+        markup.add(types.InlineKeyboardButton(
+            "⬅️ Назад в настройки", callback_data="settings_menu", style="primary"))
 
         if message_id is None:
             self.bot.send_message(chat_id, text, reply_markup=markup)
@@ -2465,6 +2529,7 @@ class TelegramBotController:
                 markup.add(types.InlineKeyboardButton("🌐 Изменить Base URL", callback_data="ai_change_base_url", style="primary"))
                 markup.add(types.InlineKeyboardButton("🔑 Изменить API Token", callback_data="ai_change_api_key", style="primary"))
                 markup.add(types.InlineKeyboardButton("🤖 Изменить ID Модели", callback_data="ai_change_model", style="primary"))
+                markup.add(types.InlineKeyboardButton("🖼 Капча ИИ · медиа", callback_data="captcha_ai_menu", style="primary"))
                 markup.add(types.InlineKeyboardButton("⬅️ Назад в меню", callback_data="page:1", style="primary"))
 
                 try:
@@ -2501,6 +2566,57 @@ class TelegramBotController:
                 self.user_states[chat_id] = {"action": "ai_set_model"}
                 self.bot.send_message(chat_id, "🤖 Отправьте ID модели (например, <code>gpt-4o-mini</code>, <code>claude-3-5-sonnet</code>, <code>deepseek-chat</code>, <code>qwen2.5</code>):")
                 self.bot.answer_callback_query(call.id)
+
+            elif data == "captcha_ai_menu":
+                self._render_captcha_ai(chat_id, message_id, call.id)
+
+            elif data.startswith("captcha_ai_"):
+                settings = getattr(self.manager, "settings", None)
+                if settings is None:
+                    self.bot.answer_callback_query(
+                        call.id, "Настройки недоступны", show_alert=True)
+                    return
+                if data == "captcha_ai_toggle":
+                    settings.captcha_ai_enabled = not settings.captcha_ai_enabled
+                    self._render_captcha_ai(chat_id, message_id, call.id)
+                elif data == "captcha_ai_media_toggle":
+                    settings.captcha_ai_media = not settings.captcha_ai_media
+                    self._render_captcha_ai(chat_id, message_id, call.id)
+                elif data == "captcha_ai_clear_key":
+                    settings.captcha_ai_api_key = ""
+                    self._render_captcha_ai(chat_id, message_id, call.id)
+                elif data == "captcha_ai_set_url":
+                    self.user_states[chat_id] = {"action": "captcha_ai_url"}
+                    self.bot.send_message(
+                        chat_id,
+                        "<b>🌐 Base URL vision-модели</b>\n\n"
+                        "Например: <code>https://api.openai.com/v1</code>\n"
+                        "Нужен HTTPS. <code>/chat/completions</code> бот "
+                        "дописывает сам.\n\n"
+                        "Пустое сообщение вернёт адрес по умолчанию.\n"
+                        "Для отмены: /cancel",
+                    )
+                    self.bot.answer_callback_query(call.id)
+                elif data == "captcha_ai_set_model":
+                    self.user_states[chat_id] = {"action": "captcha_ai_model"}
+                    self.bot.send_message(
+                        chat_id,
+                        "<b>🤖 ID модели</b>\n\n"
+                        "Модель должна принимать изображения. Примеры: "
+                        "<code>gpt-4o-mini</code>, <code>gpt-4.1-mini</code>.\n\n"
+                        "Для отмены: /cancel",
+                    )
+                    self.bot.answer_callback_query(call.id)
+                elif data == "captcha_ai_set_key":
+                    self.user_states[chat_id] = {"action": "captcha_ai_key"}
+                    self.bot.send_message(
+                        chat_id,
+                        "<b>🔑 API-токен</b>\n\n"
+                        "Пришли токен провайдера. Сообщение с ключом лучше "
+                        "удалить из чата после сохранения.\n\n"
+                        "Для отмены: /cancel",
+                    )
+                    self.bot.answer_callback_query(call.id)
 
             elif data == "act_check_bans":
                 # Запуск мгновенной проверки банов по всем аккаунтам
@@ -3026,6 +3142,34 @@ class TelegramBotController:
                 new_model = message.text.strip()
                 self.ai.update_settings(model_id=new_model)
                 self.bot.reply_to(message, f"✅ Модель сохранена:\n<code>{new_model}</code>")
+
+            elif action in ("captcha_ai_url", "captcha_ai_model", "captcha_ai_key"):
+                del self.user_states[message.chat.id]
+                settings = getattr(self.manager, "settings", None)
+                if settings is None:
+                    self.bot.reply_to(message, "❌ Настройки недоступны.")
+                    return
+                value = message.text.strip()
+                try:
+                    if action == "captcha_ai_url":
+                        settings.captcha_ai_base_url = value
+                        self.bot.reply_to(
+                            message,
+                            "✅ Base URL сохранён: "
+                            f"<code>{html.escape(settings.captcha_ai_base_url) or 'по умолчанию'}</code>")
+                    elif action == "captcha_ai_model":
+                        settings.captcha_ai_model = value
+                        self.bot.reply_to(
+                            message,
+                            "✅ Модель сохранена: "
+                            f"<code>{html.escape(settings.captcha_ai_model) or 'по умолчанию'}</code>")
+                    else:
+                        settings.captcha_ai_api_key = value
+                        self.bot.reply_to(message, "✅ API-токен сохранён.")
+                except ValueError as exc:
+                    self.bot.reply_to(message, f"❌ {html.escape(str(exc))}")
+                    return
+                self._render_captcha_ai(message.chat.id)
 
             elif action == "ai_natural_command":
                 del self.user_states[message.chat.id]

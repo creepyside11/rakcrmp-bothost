@@ -103,6 +103,23 @@ class OldPathsStillWorkTests(unittest.TestCase):
         self.assertIsNotNone(ch)
         self.assertEqual(ch.text, "ab12")
 
+    def test_dialog_with_image_url_becomes_image_challenge(self):
+        ch = C.from_dialog(
+            0, "ПРОВЕРКА",
+            "Введите текст с картинки: https://cdn.example/captcha.png")
+        self.assertIsNotNone(ch)
+        self.assertEqual(ch.kind, C.KIND_IMAGE_URL)
+        self.assertEqual(ch.image_url, "https://cdn.example/captcha.png")
+
+    def test_dialog_text_without_url_is_not_image(self):
+        ch = C.from_dialog(0, "ПРОВЕРКА", "Введите текст с картинки")
+        self.assertEqual(ch.kind, C.KIND_MANUAL)
+
+    def test_dialog_math_is_still_packet_text(self):
+        ch = C.from_dialog(0, "ПРОВЕРКА", "Сколько будет 12 + 7?", "Готово", "")
+        self.assertIsNotNone(ch)
+        self.assertEqual(ch.kind, C.KIND_MANUAL)
+
     def test_short_answer_limit_for_packets(self):
         self.assertTrue(C.looks_like_answer("ab12"))
         self.assertFalse(C.looks_like_answer("abcdefghij"))

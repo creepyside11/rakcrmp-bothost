@@ -95,6 +95,17 @@ def submit(cmd: str, args: dict | None = None, timeout: float = 20.0) -> dict:
 
 
 
+def _as_bool(value) -> bool:
+    """Флаг из JSON/формы: панель шлёт bool, но строка тоже бывает."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on", "да")
+    return bool(value)
+
+
 def _start_vpn_refresh(pool) -> None:
     """Проверить узлы в фоне, не задерживая ответ панели."""
     import threading
@@ -706,8 +717,24 @@ class WebBridge:
                 settings.base_password = str(args["base_password"])
             if args.get("default_task"):
                 settings.default_task = str(args["default_task"])
+            # Капча через ИИ. Панель присылает только изменённые поля;
+            # пустой ключ означает «не трогать», а не «стереть» — стереть
+            # можно явным флагом clear_key.
+            if "captcha_ai_enabled" in args:
+                settings.captcha_ai_enabled = _as_bool(args["captcha_ai_enabled"])
+            if "captcha_ai_media" in args:
+                settings.captcha_ai_media = _as_bool(args["captcha_ai_media"])
+            if "captcha_ai_base_url" in args:
+                settings.captcha_ai_base_url = str(args["captcha_ai_base_url"] or "")
+            if args.get("captcha_ai_clear_key"):
+                settings.captcha_ai_api_key = ""
+            elif args.get("captcha_ai_api_key"):
+                settings.captcha_ai_api_key = str(args["captcha_ai_api_key"])
+            if "captcha_ai_model" in args:
+                settings.captcha_ai_model = str(args["captcha_ai_model"] or "")
         return {"base_password": settings.password_or(),
-                "default_task": settings.default_task}
+                "default_task": settings.default_task,
+                "captcha_ai": settings.captcha_ai_public()}
 
     # --- снимки -------------------------------------------------------
 
