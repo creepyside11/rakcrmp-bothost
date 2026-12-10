@@ -24,6 +24,7 @@ class FakeApi:
         self._pos = pos
         self.chat = []
         self.npc = []
+        self.json = []
         self.on_send = None
 
     def getbotposition(self):
@@ -33,6 +34,10 @@ class FakeApi:
         self.chat.append(message)
         if self.on_send:
             self.on_send(message)
+
+    def send_json(self, interface_id, data):
+        self.json.append((int(interface_id), dict(data)))
+        return True
 
     def send_npc_dialog_response(self, key):
         self.npc.append(key)
@@ -193,6 +198,115 @@ class TutorialSkipTests(unittest.TestCase):
         task.on_npc_dialog("Дядя Слава", "Начнём обучение?", 0,
                            [{"key": 0, "text": "Пропустить"}])
         self.assertEqual(bot.api.npc, [])
+
+
+class TutorialInterfaceTests(unittest.TestCase):
+    """Скип обучения: три пакета интерфейсов из живой записи нового аккаунта.
+
+    Диалогами обучение в BR не отменяется — отмена это пункт клиентского
+    меню. Раньше задача умела только диалоги, поэтому «обучение не
+    скипалось»: аккаунт оставался в учебной сессии, где игроков нет.
+    """
+
+    def _task(self):
+        bot = FakeBot()
+        task = AdBroadcastTask(bot)
+        task.running = True
+        # Отложенные действия выполняем сразу: проверяем содержимое
+        # пакетов, а не таймеры.
+        task._later = lambda delay, fn, note="": fn()
+        task.SKIP_MIN_GAP = 0.0
+        return bot, task
+
+    def test_cinematic_is_closed(self):
+        bot, task = self._task()
+        task.on_receive_json(76, {"o": 1, "ur": "Cin_FTUE-1"})
+        self.assertEqual(bot.api.json, [(76, {"t": 1})])
+
+    def test_tutorial_goal_cancels_the_quest(self):
+        bot, task = self._task()
+        task.on_receive_json(39, {"o": 1, "t": 4, "mq": "Подойти к дяде Славе"})
+        self.assertEqual(
+            bot.api.json,
+            [(10, {"r": 1, "i": "2. Прекратить прохождение", "l": 1})],
+        )
+
+    def test_packet_matches_the_capture(self):
+        """Пункт уходит с номером и индексом: без них сервер его не понимает."""
+        bot, task = self._task()
+        task._send_skip()
+        (iid, payload), = bot.api.json
+        self.assertEqual(iid, 10)
+        self.assertEqual(payload, {"r": 1, "i": "2. Прекратить прохождение", "l": 1})
+
+    def test_ordinary_goal_does_not_cancel(self):
+        bot, task = self._task()
+        task.on_receive_json(39, {"mq": "Убить пятерых"})
+        self.assertEqual(bot.api.json, [])
+
+    def test_call_button_is_pressed(self):
+        bot, task = self._task()
+        task.on_receive_json(65, {"o": 1, "t": 2, "b": "Получить"})
+        self.assertEqual(bot.api.json, [(65, {"t": 2, "b": 1})])
+
+    def test_closing_packet_is_not_pressed(self):
+        bot, task = self._task()
+        task.on_receive_json(65, {"c": 1})
+        self.assertEqual(bot.api.json, [])
+
+    def test_skip_is_capped(self):
+        bot, task = self._task()
+        for _ in range(20):
+            task._send_skip()
+        self.assertEqual(len(bot.api.json), task.SKIP_TRIES)
+
+    def test_skip_is_not_duplicated_back_to_back(self):
+        bot, task = self._task()
+        task.SKIP_MIN_GAP = 30.0
+        task._skip_at = 0.0
+        task._send_skip()
+        task._send_skip()
+        self.assertEqual(len(bot.api.json), 1)
+
+    def test_skip_is_ignored_when_not_running(self):
+        bot = FakeBot()
+        task = AdBroadcastTask(bot)
+        task._later = lambda delay, fn, note="": fn()
+        task.on_receive_json(39, {"mq": "Подойти к дяде Славе"})
+        task._send_skip()
+        self.assertEqual(bot.api.json, [])
+
+    def test_second_cinematic_restarts_the_skip(self):
+        """Обучение присылает второй кинематик — скип должен повториться."""
+        bot, task = self._task()
+        task.on_receive_json(76, {"o": 1, "ur": "Cin_FTUE-1"})
+        task.on_receive_json(39, {"mq": "Подойти к дяде Славе"})
+        task.on_receive_json(76, {"o": 1, "ur": "cinematic_intro-S8_2026"})
+        task.on_receive_json(39, {"mq": "Подойти к дяде Славе"})
+        self.assertEqual([iid for iid, _ in bot.api.json], [76, 10, 76, 10])
+
+    def test_first_skip_fires_without_markers(self):
+        """Свежий аккаунт в обучении, даже если маркеры не распознали."""
+        bot, task = self._task()
+        task._first_skip()
+        self.assertEqual(
+            bot.api.json,
+            [(10, {"r": 1, "i": "2. Прекратить прохождение", "l": 1})],
+        )
+
+    def test_first_skip_does_not_repeat_a_sent_one(self):
+        bot, task = self._task()
+        task._send_skip()
+        task._first_skip()
+        self.assertEqual(len(bot.api.json), 1)
+
+    def test_first_skip_waits_when_marker_already_seen(self):
+        """Маркер обучения есть — скип пойдёт по своему таймингу, не дублем."""
+        bot, task = self._task()
+        task.on_receive_json(76, {"o": 1, "ur": "Cin_FTUE-1"})
+        bot.api.json.clear()
+        task._first_skip()
+        self.assertEqual(bot.api.json, [])
 
 
 class SendTests(unittest.TestCase):

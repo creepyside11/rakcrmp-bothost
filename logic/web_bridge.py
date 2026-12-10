@@ -862,7 +862,7 @@ class WebBridge:
                 "money": getattr(bot, "money", 0),
                 "task": task or bot.default_task_name or "нет",
                 # Ключ задачи отдельно от человеческого названия: по нему
-                # панель раскладывает аккаунты по вкладкам.
+                # панель решает, какие кнопки у карточки активны.
                 "task_key": getattr(bot, "default_task_name", "") or "",
                 "task_locked": getattr(bot, "task_locked", "") or "",
                 "proxy": proxy,

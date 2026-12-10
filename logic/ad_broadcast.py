@@ -8,9 +8,7 @@
 
 ПОРЯДОК
     1. Ждём настоящий спавн (не небо, не зона авторизации).
-    2. Скипаем обучение: диалоги Дяди Славы и вводные окна. Пропуск
-       работает всё время, пока задача жива, — окна приходят и после
-       спавна, и во время паузы перед первым сообщением.
+    2. Скипаем обучение — как именно, раздел ниже.
     3. Подтверждаем мир по стриму игроков. Спавн сам по себе ничего не
        значит: сервер отдаёт позицию и чат раньше, чем пускает в поток
        игроков. Если рядом никого — ждём дальше и в чат не пишем.
@@ -18,6 +16,34 @@
        сообщение в ту же секунду, как оказался в мире.
     5. Дальше цикл: взять сообщение из пула, отправить, подождать
        AD_INTERVAL (по умолчанию 20 с), снова.
+
+СКИП ОБУЧЕНИЯ
+    Обучение в BR не про диалоги. Это отдельные интерфейсы, и отменяется
+    оно пунктом клиентского меню. Снято с живой записи нового аккаунта
+    (PCAPdroid 10.12, 23:22):
+
+         6.68  << iid=76 {"o":1,"ur":"Cin_FTUE-1"}      интро-кинематик
+        12.71  >> iid=76 {"t":1}                         закрыт через 6 с
+        12.73  << iid=39 {"mq":"Подойти к дяде Славе"}   цель обучения
+        21.42  >> iid=10 {"r":1,"i":"2. Прекратить прохождение","l":1}
+        24.21  << iid=76 {"o":1,"ur":"cinematic_intro-S8_2026"}
+        31.86  >> iid=76 {"t":1}                         закрыт через 7.6 с
+        32.10  << iid=33                                 карточка игрока
+
+    То есть скип — это три пакета: закрыть кинематик, ответить на
+    всплывашку и выбрать в меню «Прекратить прохождение». Пункт уходит
+    вместе с номером («2. ») и индексом 1: сервер сверяет текст, и
+    «Прекратить прохождение» без номера не подходит.
+
+    Почему раньше «не скипалось»: спавн в обучении выглядит настоящим
+    (Арзамас, 828/770), is_spawned_position его принимает, а игроков в
+    стриме нет — обучение идёт отдельной сессией. Задача считала, что
+    «спавн подтверждён, жду игроков», и висела так до таймаута, ни разу
+    не отправив пункт меню.
+
+    Пункт долбим повторно, пока не появятся игроки: обучение присылает
+    второй кинематик и второй раз показывает цель. Потолок попыток
+    (SKIP_TRIES) обязателен — иначе бот засыпал бы сервер пакетами.
 
 ПУЛ СООБЩЕНИЙ
     Сообщений может быть сколько угодно (до AD_MESSAGES_MAX). Каждый раз
@@ -33,12 +59,36 @@ import threading
 import time
 
 from logic.bot_tasks import BaseTask
-from logic.level_check import _skip_button
+from logic.level_check import _INTRO, _skip_button
 from logic.menu import dialog_signature
 from logic.npc_dialog import clean
 from logic.spawn import is_spawned_position
 
 TASK_KEY = "ad"
+
+# --- интерфейсы обучения -------------------------------------------------
+CINEMATIC_IID = 76   # интро-кинематик; закрывается {"t": 1}
+QUEST_IID = 39       # панель цели квеста, текст в "mq"
+CALL_IID = 65        # всплывашка с кнопкой; ответ {"t": 2, "b": 1}
+
+# Пункт клиентского меню обучения. Сервер сверяет текст пункта, поэтому
+# уходит ровно та строка, что была у живого клиента, — вместе с номером.
+TUTORIAL_MENU_ITEM = "2. Прекратить прохождение"
+TUTORIAL_MENU_INDEX = 1
+
+# Паузы — измеренные расстояния в записи, а не выдуманные числа.
+CINEMATIC_DELAY = (5.0, 6.5)   # 6.68 -> 12.71
+SKIP_DELAY = (8.0, 9.5)        # 12.73 -> 21.42
+CALL_DELAY = (1.9, 2.2)        # как у звонков в сюжетке
+
+# Пункт меню без маркеров обучения: свежий аккаунт почти всегда в
+# обучении, и ждать его окон бессмысленно.
+FIRST_SKIP_DELAY = 4.0
+# Повтор пункта, пока игроков нет.
+SKIP_RETRY = 12.0
+SKIP_TRIES = 6
+# Две попытки подряд в одну секунду — это не повтор, а дубль.
+SKIP_MIN_GAP = 3.0
 
 
 class AdBroadcastTask(BaseTask):
@@ -60,6 +110,19 @@ class AdBroadcastTask(BaseTask):
     # и без потолка задача стояла бы в этом цикле вечно.
     TUTORIAL_WAIT = 90.0
 
+    # Тайминги скипа. Те же числа, что в записи, но переопределяемые:
+    # в тестах ждать восемь секунд нечего.
+    CINEMATIC_DELAY = CINEMATIC_DELAY
+    SKIP_DELAY = SKIP_DELAY
+    CALL_DELAY = CALL_DELAY
+    FIRST_SKIP_DELAY = FIRST_SKIP_DELAY
+    SKIP_RETRY = SKIP_RETRY
+    SKIP_TRIES = SKIP_TRIES
+    SKIP_MIN_GAP = SKIP_MIN_GAP
+    # Пункт клиентского меню обучения.
+    TUTORIAL_MENU_ITEM = TUTORIAL_MENU_ITEM
+    TUTORIAL_MENU_INDEX = TUTORIAL_MENU_INDEX
+
     def __init__(self, bot_instance):
         super().__init__(bot_instance)
         self.name = "Реклама в чате"
@@ -75,6 +138,13 @@ class AdBroadcastTask(BaseTask):
         self._next_at = 0.0
         self._players = 0
         self._started_at = time.time()
+        # Обучение: когда последний раз был его маркер и сколько раз уже
+        # отправляли отмену прохождения.
+        self._tutorial_at = time.monotonic()
+        self._tutorial_seen = False
+        self._skip_at = 0.0
+        self._skip_tries = 0
+        self._retry_started = False
 
     # --- состояние ----------------------------------------------------
 
@@ -98,6 +168,7 @@ class AdBroadcastTask(BaseTask):
             return {
                 "phase": self._phase,
                 "skipped": self._skipped,
+                "tries": self._skip_tries,
                 "sent": self._sent,
                 "players": self._players,
                 "next_in": max(0.0, round(self._next_at - time.time(), 1)),
@@ -139,17 +210,110 @@ class AdBroadcastTask(BaseTask):
     # --- обучение -----------------------------------------------------
 
     def on_receive_json(self, interface_id, data):
-        """Капча входа: пока она висит, спавн не финальный."""
-        if interface_id != 26 or not isinstance(data, dict):
+        """Интерфейсы обучения и капча входа.
+
+        Капча (iid 26): пока она висит, спавн не финальный.
+        Кинематик (76), цель обучения (39) и всплывашка (65) — это и есть
+        обучение. Каждый маркер заново запускает скип: обучение присылает
+        второй кинематик и второй раз показывает цель.
+        """
+        if not isinstance(data, dict):
             return
+        if interface_id == 26:
+            with self._lock:
+                if data.get("c") == 1:
+                    self._verification = False
+                    self._last_dialog_at = time.monotonic()
+                elif data.get("u"):
+                    if not self._verification:
+                        self._say("проверка входа — жду её закрытия")
+                    self._verification = True
+            return
+
         with self._lock:
-            if data.get("c") == 1:
-                self._verification = False
-                self._last_dialog_at = time.monotonic()
-            elif data.get("u"):
-                if not self._verification:
-                    self._say("проверка входа — жду её закрытия")
-                self._verification = True
+            if not self._active():
+                return
+            if interface_id == CINEMATIC_IID and data.get("o") == 1:
+                self._tutorial_at = time.monotonic()
+                self._tutorial_seen = True
+                name = str(data.get("ur") or "")
+                self._say(f"кинематик «{name or 'без имени'}» — закрываю")
+                self._later(random.uniform(*self.CINEMATIC_DELAY), self._close_cinematic)
+                return
+            if interface_id == QUEST_IID:
+                goal = clean(data.get("mq"))
+                if goal and _INTRO.search(goal.casefold()):
+                    self._tutorial_at = time.monotonic()
+                    self._tutorial_seen = True
+                    self._say(f"цель обучения «{goal}» — отменяю прохождение")
+                    self._later(random.uniform(*self.SKIP_DELAY), self._send_skip)
+                    return
+            if interface_id == CALL_IID and data.get("b"):
+                self._tutorial_seen = True
+                self._later(random.uniform(*self.CALL_DELAY), self._press_call)
+
+    # --- пакеты скипа -------------------------------------------------
+
+    def _json(self, interface_id: int, payload: dict) -> bool:
+        api = getattr(self.bot, "api", None)
+        if api is None:
+            return False
+        try:
+            return bool(api.send_json(int(interface_id), dict(payload)))
+        except Exception as exc:
+            self._say(f"iid={interface_id} не ушёл: {exc!r}")
+            return False
+
+    def _close_cinematic(self) -> bool:
+        ok = self._json(CINEMATIC_IID, {"t": 1})
+        if ok:
+            self._say("кинематик закрыт")
+        return ok
+
+    def _press_call(self) -> bool:
+        return self._json(CALL_IID, {"t": 2, "b": 1})
+
+    def _send_skip(self) -> bool:
+        """Отменить прохождение обучения — пакет как у живого клиента.
+
+        Повторы ограничены: пока игроков нет, обучение может висеть, но
+        засыпать сервер пунктом меню нельзя.
+        """
+        with self._lock:
+            if not self._active():
+                return False
+            now = time.monotonic()
+            if self._skip_tries >= self.SKIP_TRIES:
+                return False
+            if self._skip_at and now - self._skip_at < self.SKIP_MIN_GAP:
+                return False
+            self._skip_at = now
+            self._skip_tries += 1
+            attempt = self._skip_tries
+        payload = {"r": 1, "i": self.TUTORIAL_MENU_ITEM, "l": self.TUTORIAL_MENU_INDEX}
+        ok = self._json(10, payload)
+        if ok:
+            with self._lock:
+                self._skipped += 1
+            self._say(f"отменил прохождение обучения (попытка {attempt})")
+        else:
+            self._say("пункт «Прекратить прохождение» не ушёл")
+        return ok
+
+    def _later(self, delay: float, fn, note: str = "") -> None:
+        """Выполнить через delay секунд, не блокируя разбор пакетов."""
+
+        def _run():
+            if self._stop_event.wait(max(0.0, float(delay))):
+                return
+            try:
+                fn()
+                if note:
+                    self._say(note)
+            except Exception as exc:
+                self._say(f"отложенное действие упало: {exc!r}")
+
+        threading.Thread(target=_run, daemon=True).start()
 
     def on_npc_dialog(self, name, text, model, buttons):
         """Диалог НПС: скипаем только подписанный пропуск обучения."""
@@ -276,12 +440,49 @@ class AdBroadcastTask(BaseTask):
         self._say(f"в чат: {text!r} (всего {self._sent})")
         return True
 
+    def _first_skip(self) -> None:
+        """Первый заход по обучению, когда маркеров ещё не было.
+
+        Если маркеры пришли, скип уже стоит в очереди по своему таймингу —
+        дублировать его незачем.
+        """
+        with self._lock:
+            if self._skip_tries or self._tutorial_seen:
+                return
+        self._send_skip()
+
+    def _skip_retry_loop(self) -> None:
+        """Пока игроков нет — повторяем отмену прохождения."""
+        while self.running and self._active():
+            with self._lock:
+                if self._players:
+                    return
+            if self._stop_event.wait(self.SKIP_RETRY):
+                return
+            with self._lock:
+                if self._players:
+                    return
+            self._send_skip()
+
+    def _start_retry(self) -> None:
+        with self._lock:
+            if self._retry_started:
+                return
+            self._retry_started = True
+        threading.Thread(target=self._skip_retry_loop, daemon=True).start()
+
     # --- цикл ---------------------------------------------------------
 
     def _run_loop(self):
         try:
             if not self._wait_spawn() or not self._active():
                 return
+
+            # Спавн в обучении выглядит настоящим (Арзамас, 828/770), и
+            # is_spawned_position его принимает. Поэтому отмену прохождения
+            # пробуем сразу, не дожидаясь маркеров: если обучение есть,
+            # игроков всё равно не будет.
+            self._later(self.FIRST_SKIP_DELAY, self._first_skip)
 
             # Обучение может доигрывать окнами и после спавна. Ждём тишину:
             # пока идут диалоги, спавн не финальный и мир не подтверждён.
@@ -307,6 +508,7 @@ class AdBroadcastTask(BaseTask):
 
             # Мир. Без игроков в чат не пишем: сообщение в пустоту — это
             # лишний признак бота и никакой рекламы.
+            self._start_retry()
             while self.running and self._active():
                 with self._lock:
                     self._phase = "проверка мира"

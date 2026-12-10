@@ -128,9 +128,6 @@ select { padding-right: 28px; }
 .glyph-network::before { content: ""; position: absolute; inset: 2px; border: 1.5px solid currentColor; border-radius: 50%; }
 .glyph-network::after { content: ""; position: absolute; inset: 8px 2px; background: currentColor; }
 .glyph-add { background: linear-gradient(currentColor 0 0) center/14px 2px, linear-gradient(currentColor 0 0) center/2px 14px; background-repeat: no-repeat; }
-/* Рупор: силуэт громкоговорителя для вкладки «Реклама». */
-.glyph-ad { background: currentColor; clip-path: polygon(0 34%, 52% 34%, 100% 0, 100% 100%, 52% 66%, 0 66%); }
-.glyph-ad::after { content: ""; position: absolute; left: 8px; top: 13px; width: 5px; height: 6px; background: currentColor; }
 .glyph-settings { background: repeating-linear-gradient(to bottom,currentColor 0 2px,transparent 2px 5px) center/13px 12px no-repeat; }
 .glyph-settings::after { content: ""; position: absolute; width: 3px; height: 3px; top: 8px; left: 3px; background: var(--bg); box-shadow: 8px -5px var(--bg),6px 5px var(--bg); }
 .glyph-console::before { content: "›_"; font: 700 16px/19px var(--mono); }
@@ -589,11 +586,6 @@ body { background: var(--bg); }
   .server-quick select { font-size: 13px; padding-left: 8px; padding-right: 17px; }
 }
 
-/* Реклама: карточки отдельного пула. Метрики мелкие, чтобы на телефоне
-   три числа вставали в одну строку. */
-.ad-card .bot-meta { gap: 8px; }
-.ad-card .bot-meta span { font-size: 11px; }
-.ad-card .bot-meta b { font-size: 13px; }
-.ad-card .bot-acts { flex-wrap: wrap; }
+/* Реклама: пул сообщений в «Настройках». Поле повыше — строк в пуле
+   обычно несколько, и в три строки они не влезают. */
 #ad-messages { min-height: 108px; }
-#ad-bots:empty { display: none; }

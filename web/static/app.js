@@ -1,7 +1,7 @@
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const TG = window.Telegram?.WebApp;
-const VIEW_NAMES = { accounts: 'Аккаунты', proxy: 'Прокси', create: 'Добавить', ad: 'Реклама', lua: 'Студия Lua', more: 'Настройки' };
+const VIEW_NAMES = { accounts: 'Аккаунты', proxy: 'Прокси', create: 'Добавить', lua: 'Студия Lua', more: 'Настройки' };
 const TASK_NAMES = {
   lvl: 'Прокачка', quest: 'Квесты', mine: 'Шахта', factory: 'Завод',
   bus: 'Автобус', farm: 'Ферма', level_check: 'Проверка уровня',
@@ -453,7 +453,6 @@ async function readState() {
     renderWho();
     fillServerFilter();
     if (S.view === 'accounts') renderBots();
-    if (S.view === 'ad') renderAdBots();
     renderBulk();
     if (S.view === 'proxy' && !S.vpnLoading) renderVpn();
     updateProxyCounts();
@@ -1497,33 +1496,30 @@ async function loadSettings() {
     if (result.base_password && document.activeElement !== $('#s-pass')) $('#s-pass').value = result.base_password;
     if (result.default_task && document.activeElement !== $('#s-task')) $('#s-task').value = result.default_task;
     renderCaptchaSettings(result.captcha_ai || {});
+    renderAdSettings(result.ad || {});
   } catch (error) {
     fail(error);
   }
 }
 
-// Реклама в общем чате: пул сообщений и тайминги. Настройка общая на
-// всех рекламных аккаунтов — они берут её из bot_settings.json.
-async function loadAd() {
-  renderAdBots();
-  try {
-    const response = await api('settings');
-    const ad = (response.result || {}).ad;
-    if (!ad || S.view !== 'ad') return;
-    const box = $('#ad-messages');
-    if (document.activeElement !== box) box.value = (ad.messages || []).join('\n');
-    if (document.activeElement !== $('#ad-delay')) $('#ad-delay').value = String(Math.round(ad.delay ?? 20));
-    if (document.activeElement !== $('#ad-interval')) $('#ad-interval').value = String(Math.round(ad.interval ?? 20));
-    renderAdCount();
-  } catch (error) {
-    fail(error);
-  }
+// Реклама в общем чате: пул сообщений и тайминги. Живёт в «Настройках»,
+// потому что настройка одна на всех — рекламные аккаунты читают её из
+// bot_settings.json и правки подхватывают на лету.
+function renderAdSettings(ad) {
+  const box = $('#ad-messages');
+  if (!box) return;
+  if (document.activeElement !== box) box.value = (ad.messages || []).join('\n');
+  if (document.activeElement !== $('#ad-delay')) $('#ad-delay').value = String(Math.round(ad.delay ?? 20));
+  if (document.activeElement !== $('#ad-interval')) $('#ad-interval').value = String(Math.round(ad.interval ?? 20));
+  renderAdCount();
 }
 
 function renderAdCount() {
-  const lines = $('#ad-messages').value.split('\n').map(line => line.trim()).filter(Boolean);
-  const box = $('#ad-count');
-  box.textContent = lines.length
+  const box = $('#ad-messages');
+  const label = $('#ad-count');
+  if (!box || !label) return;
+  const lines = box.value.split('\n').map(line => line.trim()).filter(Boolean);
+  label.textContent = lines.length
     ? `В пуле ${lines.length} ${lines.length === 1 ? 'сообщение' : 'сообщений'} — каждый раз берётся одно случайное.`
     : 'Пул пуст — реклама не пойдёт.';
 }
@@ -1540,72 +1536,13 @@ async function onAdSettings(event) {
       ad_interval: Number($('#ad-interval').value) || 20,
     });
     const ad = (response.result || {}).ad;
-    if (ad) {
-      $('#ad-messages').value = (ad.messages || []).join('\n');
-      $('#ad-delay').value = String(Math.round(ad.delay));
-      $('#ad-interval').value = String(Math.round(ad.interval));
-      renderAdCount();
-    }
+    if (ad) renderAdSettings(ad);
     good('Реклама сохранена');
   } catch (error) {
     fail(error);
   } finally {
     button.disabled = false;
   }
-}
-
-function renderAdBots() {
-  const list = $('#ad-bots');
-  if (!list) return;
-  const bots = S.bots.filter(bot => bot.task_key === 'ad' || bot.task_locked === 'ad');
-  $('#ad-empty').hidden = bots.length > 0;
-  const usage = countProxyAccounts(S.bots);
-  list.replaceChildren(...bots.map(bot => {
-    const card = document.createElement('article');
-    const kind = statusKind(bot);
-    const report = bot.lvl?.report || {};
-    const running = isRunning(bot);
-    const busy = S.pendingBots.has(bot.id);
-    const nick = bot.nickname || `Аккаунт #${bot.id}`;
-    const phase = kind === 'error' ? bot.status : (report.phase || '');
-    card.className = 'bot ad-card';
-    card.dataset.botId = String(bot.id);
-    card.dataset.kind = kind;
-    card.style.setProperty('--avatar-hue', String((Number(bot.id) * 47 + 13) % 360));
-    card.innerHTML = `
-      <div class="bot-top">
-        <span class="bot-avatar" aria-hidden="true">${esc([...nick].slice(0, 2).join(''))}</span>
-        <div class="bot-top-main">
-          <h3><button type="button" class="bot-profile" data-ad-act="details">${esc(nick)}</button></h3>
-          <div class="proxy-line account-proxy"><span>${esc(bot.server || '—')}</span>${proxyCountsMarkup(botProxyKey(bot), usage)}</div>
-        </div>
-      </div>
-      <div class="bot-state">
-        <span class="status ${kind}" title="${esc(bot.status)}"><i class="dot ${kind}"></i>${STATUS_LABELS[kind]}</span>
-        ${phase ? `<span class="bot-line">${esc(phase)}</span>` : ''}
-      </div>
-      <div class="bot-meta">
-        <span>Отправлено<b class="num">${esc(report.sent ?? 0)}</b></span>
-        <span>Пропущено<b class="num">${esc(report.skipped ?? 0)}</b></span>
-        <span>Игроки<b class="num">${esc(report.players ?? 0)}</b></span>
-      </div>
-      <div class="bot-acts">
-        <button type="button" class="btn ${running ? 'btn-stop' : 'btn-solid'}" data-ad-act="toggle" ${busy || kind === 'banned' ? 'disabled' : ''}>${busy ? 'Ждём…' : (running ? 'Стоп' : 'Старт')}</button>
-        <button type="button" class="btn" data-ad-act="logs">Логи</button>
-        <button type="button" class="btn" data-ad-act="details">Карточка</button>
-      </div>`;
-    for (const control of $$('[data-ad-act]', card)) {
-      control.onclick = () => {
-        const current = S.bots.find(item => item.id === bot.id);
-        if (!current) return;
-        const act = control.dataset.adAct;
-        if (act === 'logs') showAccountLogs(current);
-        else if (act === 'details') showBotDetails(current);
-        else onBotAction(current, act);
-      };
-    }
-    return card;
-  }));
 }
 
 // Капча через ИИ: общие настройки бота. Токен панель не показывает —
@@ -1678,7 +1615,6 @@ function showView(name) {
     window.scrollTo({ top: 0 });
     if (name === 'accounts') renderBots();
     if (name === 'proxy') loadVpn();
-    if (name === 'ad') loadAd();
     if (name === 'more') loadSettings();
     if (name === 'lua') luaStudio.open();
   }
