@@ -140,9 +140,14 @@ class WizardFlowTests(ControllerHarness):
         self.assertIn("шаг 4 из 5", self.last_text)
         buttons = [b for row in self.last_markup.keyboard for b in row]
         tasks = {b.callback_data for b in buttons if b.callback_data.startswith("batch_task:")}
-        self.assertEqual(len(tasks), 7)
+        # Список задач растёт; проверяем, что он полный, а не считаем
+        # устаревшее число.
         self.assertIn("batch_task:lvl", tasks)
         self.assertIn("batch_task:farm", tasks)
+        self.assertIn("batch_task:level_check", tasks)
+        self.assertIn("batch_task:ad", tasks)
+        self.assertIn("batch_task:stop", tasks)
+        self.assertGreaterEqual(len(tasks), 9)
 
     def test_full_chain_state(self):
         """Состояние проносится через все шаги."""

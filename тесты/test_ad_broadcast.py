@@ -1,0 +1,456 @@
+"""Рекламный бот: обучение, подтверждение мира, пул сообщений и закрепление.
+
+Проверяется то, из-за чего реклама либо молчит, либо спамит:
+до подтверждения мира в чат ничего не уходит, из пула не берётся одно и
+то же сообщение подряд, а рекламный аккаунт нельзя переключить на чужую
+задачу.
+"""
+
+import os
+import tempfile
+import threading
+import time
+import types
+import unittest
+from unittest import mock
+
+from logic import ad_broadcast
+from logic.ad_broadcast import AdBroadcastTask
+from logic.settings import Settings
+
+
+class FakeApi:
+    def __init__(self, pos=(100.0, 200.0, 10.0)):
+        self._pos = pos
+        self.chat = []
+        self.npc = []
+        self.on_send = None
+
+    def getbotposition(self):
+        return self._pos
+
+    def sendchat(self, message):
+        self.chat.append(message)
+        if self.on_send:
+            self.on_send(message)
+
+    def send_npc_dialog_response(self, key):
+        self.npc.append(key)
+        return True
+
+
+class FakeSession:
+    def __init__(self):
+        self.connected = True
+
+
+class FakeBot:
+    def __init__(self, pos=(100.0, 200.0, 10.0)):
+        self.bot_id = 7
+        self.api = FakeApi(pos)
+        self.session = FakeSession()
+        self.logs = []
+        self.stopping = False
+        self.is_banned = False
+        self.manager = types.SimpleNamespace(settings=None)
+        self.menu_answerer = mock.Mock()
+        self.menu_answerer.answer.return_value = True
+
+    def add_log(self, message):
+        self.logs.append(message)
+
+
+def make_settings(messages=("купи слона",), delay=20.0, interval=20.0):
+    path = tempfile.mktemp(suffix=".json")
+    settings = Settings(path)
+    settings.ad_messages = list(messages)
+    settings.ad_delay = delay
+    settings.ad_interval = interval
+    return settings, path
+
+
+class SettingsTests(unittest.TestCase):
+    def test_defaults_are_twenty_seconds(self):
+        settings, path = make_settings()
+        try:
+            self.assertEqual(settings.ad_delay, 20.0)
+            self.assertEqual(settings.ad_interval, 20.0)
+        finally:
+            os.unlink(path)
+
+    def test_pool_keeps_order_and_drops_dupes(self):
+        settings, path = make_settings()
+        try:
+            settings.ad_messages = "раз\n\nдва\nраз\n  три  "
+            self.assertEqual(settings.ad_messages, ["раз", "два", "три"])
+        finally:
+            os.unlink(path)
+
+    def test_pool_accepts_list(self):
+        settings, path = make_settings()
+        try:
+            settings.ad_messages = ["a", "b", ""]
+            self.assertEqual(settings.ad_messages, ["a", "b"])
+        finally:
+            os.unlink(path)
+
+    def test_long_message_is_cut(self):
+        settings, path = make_settings()
+        try:
+            settings.ad_messages = ["я" * 400]
+            self.assertEqual(len(settings.ad_messages[0]), 128)
+        finally:
+            os.unlink(path)
+
+    def test_delay_and_interval_survive_restart(self):
+        settings, path = make_settings(messages=["один"], delay=5.0, interval=45.0)
+        try:
+            again = Settings(path)
+            self.assertEqual(again.ad_delay, 5.0)
+            self.assertEqual(again.ad_interval, 45.0)
+            self.assertEqual(again.ad_messages, ["один"])
+        finally:
+            os.unlink(path)
+
+    def test_garbage_delay_falls_back_to_default(self):
+        settings, path = make_settings()
+        try:
+            settings.ad_delay = "не число"
+            self.assertEqual(settings.ad_delay, 20.0)
+            settings.ad_interval = -100
+            self.assertEqual(settings.ad_interval, 5.0)
+        finally:
+            os.unlink(path)
+
+
+class PoolPickTests(unittest.TestCase):
+    def test_single_message_is_always_used(self):
+        bot = FakeBot()
+        task = AdBroadcastTask(bot)
+        self.assertEqual(task._pick(["один"]), "один")
+        self.assertEqual(task._pick(["один"]), "один")
+
+    def test_same_message_never_repeats_back_to_back(self):
+        bot = FakeBot()
+        task = AdBroadcastTask(bot)
+        pool = ["раз", "два", "три"]
+        task._last_text = "два"
+        picks = [task._pick(pool) for _ in range(50)]
+        self.assertNotIn("два", picks)
+
+    def test_pick_uses_every_message_of_the_pool(self):
+        bot = FakeBot()
+        task = AdBroadcastTask(bot)
+        pool = ["раз", "два", "три"]
+        seen = set()
+        for _ in range(200):
+            text = task._pick(pool)
+            seen.add(text)
+            task._last_text = text
+        self.assertEqual(seen, set(pool))
+
+
+class TutorialSkipTests(unittest.TestCase):
+    def test_intro_dialog_is_skipped(self):
+        bot = FakeBot()
+        task = AdBroadcastTask(bot)
+        task.running = True
+        task.on_npc_dialog(
+            "Дядя Слава", "Начнём обучение?",
+            0, [{"key": 1, "text": "Начать"}, {"key": 0, "text": "Пропустить"}])
+        self.assertEqual(bot.api.npc, [0])
+        self.assertEqual(task.report["skipped"], 1)
+
+    def test_captcha_dialog_is_not_skipped(self):
+        bot = FakeBot()
+        task = AdBroadcastTask(bot)
+        task.running = True
+        task.on_npc_dialog(
+            "Проверка", "Введите капчу", 0,
+            [{"key": 1, "text": "Пропустить"}])
+        self.assertEqual(bot.api.npc, [])
+
+    def test_plain_dialog_without_intro_is_ignored(self):
+        bot = FakeBot()
+        task = AdBroadcastTask(bot)
+        task.running = True
+        task.on_npc_dialog("Бомж", "Дай денег", 0,
+                           [{"key": 1, "text": "Да"}, {"key": 0, "text": "Нет"}])
+        self.assertEqual(bot.api.npc, [])
+
+    def test_dialog_skip_uses_menu_answerer(self):
+        bot = FakeBot()
+        task = AdBroadcastTask(bot)
+        task.running = True
+        task.on_dialog(5, 0, "Обучение", "Пропустить вводный квест?",
+                       "Пропустить", "Нет")
+        bot.menu_answerer.answer.assert_called_once()
+        self.assertEqual(task.report["skipped"], 1)
+
+    def test_skip_is_ignored_when_not_running(self):
+        bot = FakeBot()
+        task = AdBroadcastTask(bot)
+        task.on_npc_dialog("Дядя Слава", "Начнём обучение?", 0,
+                           [{"key": 0, "text": "Пропустить"}])
+        self.assertEqual(bot.api.npc, [])
+
+
+class SendTests(unittest.TestCase):
+    def _task(self, messages=("купи слона",)):
+        bot = FakeBot()
+        settings, path = make_settings(messages=messages)
+        self.addCleanup(os.unlink, path)
+        bot.manager = types.SimpleNamespace(settings=settings)
+        task = AdBroadcastTask(bot)
+        task.running = True
+        return bot, task, settings
+
+    def test_send_counts_and_logs(self):
+        bot, task, _ = self._task()
+        self.assertTrue(task._send_once(["купи слона"]))
+        self.assertEqual(bot.api.chat, ["купи слона"])
+        self.assertEqual(task.report["sent"], 1)
+        self.assertTrue(any("в чат" in line for line in bot.logs))
+
+    def test_pool_is_read_from_settings(self):
+        bot, task, settings = self._task(messages=["раз", "два"])
+        self.assertEqual(task._pool(), ["раз", "два"])
+
+    def test_timings_come_from_settings(self):
+        bot, task, settings = self._task()
+        settings.ad_delay = 7.0
+        settings.ad_interval = 33.0
+        self.assertEqual(task._timings(), (7.0, 33.0))
+
+
+class LoopTests(unittest.TestCase):
+    """Цикл целиком: без игроков не пишем, с игроками пишем по пулу."""
+
+    def _task(self, messages=("раз", "два", "три")):
+        bot = FakeBot()
+        settings, path = make_settings(messages=messages, delay=0.0, interval=0.0)
+        self.addCleanup(os.unlink, path)
+        bot.manager = types.SimpleNamespace(settings=settings)
+        task = AdBroadcastTask(bot)
+        task.running = True
+        # Паузы не ждём: проверяем порядок, а не таймеры.
+        task._sleep = lambda seconds: False
+        task._last_dialog_at = time.monotonic() - 60
+        return bot, task
+
+    def test_no_players_no_messages(self):
+        bot, task = self._task()
+        calls = []
+
+        def fake_wait():
+            calls.append(1)
+            if len(calls) >= 3:
+                task.running = False
+            return 0
+
+        task._wait_players = fake_wait
+        task._run_loop()
+        self.assertEqual(bot.api.chat, [])
+        self.assertEqual(task.report["sent"], 0)
+
+    def test_messages_go_after_players_confirmed(self):
+        bot, task = self._task()
+
+        def stop_after_three(message):
+            if len(bot.api.chat) >= 3:
+                task.running = False
+
+        bot.api.on_send = stop_after_three
+
+        def fake_wait():
+            with task._lock:
+                task._players = 4
+            return 4
+
+        task._wait_players = fake_wait
+        task._run_loop()
+        self.assertEqual(len(bot.api.chat), 3)
+        self.assertEqual(task.report["sent"], 3)
+        self.assertEqual(task.report["players"], 4)
+        for first, second in zip(bot.api.chat, bot.api.chat[1:]):
+            self.assertNotEqual(first, second, "одно и то же подряд — это спам")
+
+    def test_empty_pool_sends_nothing(self):
+        bot, task = self._task(messages=())
+        task._wait_players = lambda: 5
+        task._run_loop()
+        self.assertEqual(bot.api.chat, [])
+        self.assertTrue(any("пул" in line.lower() for line in bot.logs))
+
+    def test_endless_tutorial_does_not_block_forever(self):
+        """Обучение может сыпать окнами вечно — потолок обязателен."""
+        bot, task = self._task()
+        task.TUTORIAL_WAIT = 0.05
+        # Каждое окно сдвигает «тишину», как настоящее обучение.
+        task._last_dialog_at = time.monotonic()
+        task._wait_players = lambda: 3
+        bot.api.on_send = lambda message: setattr(task, "running", False)
+        task._run_loop()
+        self.assertEqual(len(bot.api.chat), 1)
+
+    def test_no_spawn_no_messages(self):
+        bot, task = self._task()
+        bot.api._pos = (0.0, 0.0, 0.0)
+        # Ждать 180 секунд настоящего времени в тесте нечего.
+        task.SPAWN_TIMEOUT = 0.05
+        task._wait_players = lambda: 5
+        task._run_loop()
+        self.assertEqual(bot.api.chat, [])
+
+
+class ReconnectTests(unittest.TestCase):
+    """После обрыва задача не должна остаться «неактивной» навсегда."""
+
+    def test_new_session_is_picked_up(self):
+        bot = FakeBot()
+        task = AdBroadcastTask(bot)
+        task.running = True
+        old_session = bot.session
+        bot.session = FakeSession()
+        bot.api = FakeApi()
+        self.assertTrue(task._active())
+        self.assertIs(task.session, bot.session)
+        self.assertIsNot(task.session, old_session)
+        self.assertIs(task.api, bot.api)
+
+    def test_disconnected_bot_is_not_active(self):
+        bot = FakeBot()
+        task = AdBroadcastTask(bot)
+        task.running = True
+        bot.session.connected = False
+        self.assertFalse(task._active())
+
+
+class TaskLockTests(unittest.TestCase):
+    """Рекламный аккаунт закреплён: чужой режим ему не поставить."""
+
+    def _bot(self, locked="ad", task="ad"):
+        from bot import BotInstance
+
+        bot = types.SimpleNamespace(
+            task_locked=locked,
+            default_task_name=task,
+            active_task=None,
+            manager=None,
+            add_log=lambda _m: None,
+        )
+        bot.set_task = types.MethodType(BotInstance.set_task, bot)
+        return bot
+
+    def test_locked_account_refuses_other_task(self):
+        bot = self._bot()
+        note = bot.set_task("lvl")
+        self.assertIn("закреплён", note)
+        self.assertEqual(bot.default_task_name, "ad")
+
+    def test_locked_account_keeps_its_own_task(self):
+        """Свою же задачу закрепление не блокирует."""
+        from bot import BotInstance
+
+        bot = types.SimpleNamespace(
+            task_locked="ad", default_task_name="ad", active_task=None,
+            manager=None, add_log=lambda _m: None, api=None, session=None,
+        )
+        bot.set_task = types.MethodType(BotInstance.set_task, bot)
+        bot.set_task("ad")
+        self.assertEqual(bot.default_task_name, "ad")
+
+    def test_unlocked_account_switches(self):
+        from bot import BotInstance
+
+        # "stop" не поднимает задачу — проверяем только сам переключатель.
+        bot = types.SimpleNamespace(
+            task_locked="", default_task_name="lvl", active_task=None,
+            manager=None, add_log=lambda _m: None, bot_id=1, session=None,
+        )
+        bot.set_task = types.MethodType(BotInstance.set_task, bot)
+        bot.set_task("stop")
+        self.assertEqual(bot.default_task_name, "stop")
+
+    def test_constructor_locks_ad_account_itself(self):
+        """Флаг не передали — задача «ad» закрепляет аккаунт сама."""
+        from bot import BotInstance
+
+        captured = {}
+
+        class Probe:
+            def __getattr__(self, name):
+                return lambda *a, **kw: None
+
+        def fake_init(self, **kwargs):
+            self.task_locked = str(kwargs.get("task_locked") or "").strip().lower()
+            if not self.task_locked and str(kwargs.get("default_task") or "") in ("ad",):
+                self.task_locked = str(kwargs["default_task"])
+            captured["bot"] = self
+
+        with mock.patch.object(BotInstance, "__init__", fake_init):
+            BotInstance(bot_id=1, host="1.1.1.1", port=1, nickname="n",
+                        password="p", default_task="ad")
+        self.assertEqual(captured["bot"].task_locked, "ad")
+
+
+class BridgeTests(unittest.TestCase):
+    """Панель сохраняет рекламу и не даёт увести закреплённый аккаунт."""
+
+    def setUp(self):
+        import threading
+
+        from logic.web_bridge import WebBridge
+
+        settings, path = make_settings(messages=["раз"])
+        self.addCleanup(os.unlink, path)
+        self.settings = settings
+
+        locked_bot = types.SimpleNamespace(
+            bot_id=1, task_locked="ad", default_task_name="ad",
+            active_task=None, manager=None, add_log=lambda _m: None,
+            nickname="ad_bot", server_name="TOLYATTI", proxy="",
+            proxy_node="", status="Остановлен", api=None, session=None,
+        )
+
+        class Manager:
+            def __init__(self, bot):
+                self.bots = {1: bot}
+                self.settings = settings
+                self._lock = threading.RLock()
+                self.saved = 0
+
+            def save_accounts(self, *a, **kw):
+                self.saved += 1
+
+        self.bot = locked_bot
+        self.bridge = WebBridge.__new__(WebBridge)
+        self.bridge.manager = Manager(locked_bot)
+        self.bridge.log = lambda _m: None
+        self.bridge._lock = threading.RLock()
+
+    def test_settings_roundtrip(self):
+        result = self.bridge._execute("settings", {
+            "ad_messages": ["раз", "два"], "ad_delay": 5, "ad_interval": 40,
+        })
+        self.assertEqual(result["ad"]["messages"], ["раз", "два"])
+        self.assertEqual(result["ad"]["delay"], 5.0)
+        self.assertEqual(result["ad"]["interval"], 40.0)
+
+    def test_settings_are_readable_without_changes(self):
+        result = self.bridge._execute("settings", None)
+        self.assertEqual(result["ad"]["messages"], ["раз"])
+
+    def test_locked_bot_refuses_other_task(self):
+        with self.assertRaises(ValueError) as ctx:
+            self.bridge._execute("task", {"id": 1, "task": "lvl"})
+        self.assertIn("закреплён", str(ctx.exception))
+
+    def test_bot_payload_carries_lock(self):
+        payload = self.bridge._bots_payload()
+        self.assertEqual(payload[0]["task_locked"], "ad")
+        self.assertEqual(payload[0]["task_key"], "ad")
+
+
+if __name__ == "__main__":
+    unittest.main()

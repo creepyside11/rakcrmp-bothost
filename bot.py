@@ -63,6 +63,8 @@ from logic.events import emitter
 from logic import account_log
 from logic.bot_tasks import (LevelGrinderTask, LevelRunnerTask, QuestMasterTask,
                              MinerTask, FactoryTask, BusDriverTask)
+from logic.ad_broadcast import AdBroadcastTask
+from logic.settings import LOCKED_TASKS
 from logic.level_check import LevelCheckTask, TASK_KEY as LEVEL_CHECK_TASK
 from tg_controller import TelegramBotController
 from runtime_paths import state_path
@@ -441,6 +443,11 @@ def _appearance_for(nickname: str) -> dict:
     return {"gender": gender, "skin": rng.choice(pool)}
 
 
+# Человеческие названия закреплённых режимов: в отказе должно быть
+# видно, за чем аккаунт закреплён, а не технический ключ.
+TASK_TITLES = {"ad": "Реклама", "stop": "Без задачи"}
+
+
 class BotInstance:
     def __init__(
         self,
@@ -456,6 +463,7 @@ class BotInstance:
         default_task: str = "lvl",
         proxy: str = "",
         proxy_node: str = "",
+        task_locked: str = "",
     ):
         self.bot_id = bot_id
         self.host = host
@@ -477,6 +485,13 @@ class BotInstance:
         self.ban_duration = ""
         self.banned_at = 0.0
         self.default_task_name = default_task
+        # Режим, за которым аккаунт закреплён. Реклама — отдельный способ:
+        # такие аккаунты создаются пачкой и переключать им задачу нельзя,
+        # иначе пул рекламы молча утекает в качку. Не передан явно — значит
+        # выводим из самой задачи: рекламный аккаунт закреплён всегда.
+        self.task_locked = str(task_locked or "").strip().lower()
+        if not self.task_locked and str(default_task or "").strip().lower() in LOCKED_TASKS:
+            self.task_locked = str(default_task).strip().lower()
         self.proxy = proxy.strip() if proxy else ""
         # Ключ узла пула под этим прокси. Нужен, чтобы после перезапуска
         # найти узел заново: порт моста не постоянный.
@@ -1516,6 +1531,14 @@ class BotInstance:
             self.add_log(f">> {msg}")
 
     def set_task(self, task_type: str):
+        # Закреплённый режим не меняется. Рекламные аккаунты создаются под
+        # конкретную задачу и живут в своей вкладке; смена режима у них
+        # означала бы, что пул рекламы тихо разошёлся по чужим задачам.
+        locked = getattr(self, "task_locked", "") or ""
+        wanted = str(task_type or "").strip().lower()
+        if locked and wanted != locked:
+            return (f"Аккаунт закреплён за режимом «{TASK_TITLES.get(locked, locked)}» — "
+                    f"сменить задачу нельзя")
         if self.active_task:
             self.active_task.stop()
             self.active_task = None
@@ -1555,6 +1578,10 @@ class BotInstance:
             self.active_task = FarmTask(self)
             self.active_task.start()
             return "Бот сборщика урожая запущен"
+        elif task_type in ("ad", "ads", "reklama", "реклама"):
+            self.active_task = AdBroadcastTask(self)
+            self.active_task.start()
+            return "Рекламный бот запущен (обучение → мир → чат)"
         elif task_type == LEVEL_CHECK_TASK:
             if not (self.session and self.session.connected and "В игре" in self.status):
                 return "Проверка уровня начнётся после входа"
@@ -1565,7 +1592,7 @@ class BotInstance:
             return "Авто-задача остановлена"
         else:
             return ("Неизвестный тип задачи. Доступно: 'lvl', 'lvl_old', 'quest', "
-                "'mine', 'factory', 'bus', 'farm', 'level_check', 'stop'")
+                "'mine', 'factory', 'bus', 'farm', 'level_check', 'ad', 'stop'")
 
     def stop(self, banned: bool = False):
         with getattr(self, "_connection_lock", nullcontext()):
@@ -2788,6 +2815,7 @@ class BotManager:
                 pwd = str(item.get("password") or "").strip()
                 srv_str = str(item.get("server") or "").strip()
                 task = item.get("task") or "lvl"
+                task_locked = str(item.get("task_locked") or "")
                 is_banned = bool(item.get("is_banned", False))
                 ban_admin = str(item.get("ban_admin") or "")
                 ban_reason = str(item.get("ban_reason") or "")
@@ -2872,6 +2900,7 @@ class BotManager:
                         default_task=task,
                         proxy=proxy,
                         proxy_node=proxy_node,
+                        task_locked=task_locked,
                     )
                     b.ban_admin = ban_admin
                     b.ban_reason = ban_reason
@@ -2981,6 +3010,10 @@ class BotManager:
                     "password": b.password,
                     "server": b.server_name,
                     "task": b.default_task_name or (b.active_task.name if b.active_task else "lvl"),
+                    # Закрепление режима. Без него после перезапуска
+                    # рекламный аккаунт снова становился обычным и давал
+                    # себя переключить.
+                    "task_locked": getattr(b, "task_locked", "") or "",
                     "is_banned": b.is_banned,
                     "ban_admin": getattr(b, "ban_admin", "") or "",
                     "ban_reason": getattr(b, "ban_reason", "") or "",
@@ -4347,7 +4380,8 @@ def interactive_menu(manager: BotManager):
                     print("  5. Бот Автобусник (проверка/сдача на кат. D, рейс в Арзамасе, бессмертие, объезд)")
                     print("  6. Выключить авто-режим (Ручное управление)")
                     print("  7. Проверка уровня")
-                    t_choice = input("Режим (1-7): ").strip()
+                    print("  8. Реклама в общем чате")
+                    t_choice = input("Режим (1-8): ").strip()
                     if t_choice == "1":
                         res = target_b.set_task("lvl")
                         print(f"[+] Бот #{bid}: {res}")
@@ -4368,6 +4402,9 @@ def interactive_menu(manager: BotManager):
                         print(f"[*] Бот #{bid}: {res}")
                     elif t_choice == "7":
                         res = target_b.set_task(LEVEL_CHECK_TASK)
+                        print(f"[+] Бот #{bid}: {res}")
+                    elif t_choice == "8":
+                        res = target_b.set_task("ad")
                         print(f"[+] Бот #{bid}: {res}")
             elif choice == "7":
                 manager.list_bots()

@@ -405,6 +405,10 @@ class TelegramBotController:
             markup.add(types.InlineKeyboardButton(
                 f"🖼 Капча ИИ: {ai_state} · {media_state}",
                 callback_data="captcha_ai_menu", style="primary"))
+            ad = settings.ad_public()
+            markup.add(types.InlineKeyboardButton(
+                f"📣 Реклама: {len(ad['messages'])} сообщ. · {ad['interval']:.0f} с",
+                callback_data="ad_menu", style="primary"))
         markup.add(types.InlineKeyboardButton(
             "⬅️ Назад в меню", callback_data="page:1", style="primary"))
 
@@ -490,6 +494,58 @@ class TelegramBotController:
                 markup.add(types.InlineKeyboardButton(
                     "🗑 Стереть токен",
                     callback_data="captcha_ai_clear_key", style="danger"))
+        markup.add(types.InlineKeyboardButton(
+            "⬅️ Назад в настройки", callback_data="settings_menu", style="primary"))
+
+        if message_id is None:
+            self.bot.send_message(chat_id, text, reply_markup=markup)
+        else:
+            try:
+                self.bot.edit_message_text(
+                    text, chat_id=chat_id, message_id=message_id, reply_markup=markup)
+            except Exception:
+                self.bot.send_message(chat_id, text, reply_markup=markup)
+        if callback_id:
+            try:
+                self.bot.answer_callback_query(callback_id)
+            except Exception:
+                pass
+
+    def _render_ad_settings(self, chat_id, message_id=None, callback_id=None):
+        """Экран рекламы в общем чате. Тот же раздел, что в мини-приложении."""
+        settings = getattr(self.manager, "settings", None)
+        markup = types.InlineKeyboardMarkup(row_width=1)
+        if settings is None:
+            text = "<b>📣 Реклама</b>\n\n<i>Хранилище настроек не поднялось.</i>"
+        else:
+            cfg = settings.ad_public()
+            pool = cfg["messages"]
+            shown = "\n".join(
+                f"{i + 1}. <code>{html.escape(item)}</code>"
+                for i, item in enumerate(pool[:10])
+            ) or "<i>пул пуст</i>"
+            more = "" if len(pool) <= 10 else f"\n<i>…и ещё {len(pool) - 10}</i>"
+            text = (
+                "<b>📣 Реклама в общем чате</b>\n\n"
+                f"Сообщений в пуле: <b>{len(pool)}</b>\n"
+                f"Пауза после входа: <b>{cfg['delay']:.0f} с</b>\n"
+                f"Промежуток между сообщениями: <b>{cfg['interval']:.0f} с</b>\n\n"
+                f"{shown}{more}\n\n"
+                "<i>Из пула каждый раз берётся одно случайное сообщение, "
+                "подряд одно и то же не повторяется. Бот сначала скипает "
+                "обучение, потом ждёт подтверждения спавна и игроков в "
+                "стриме — и только тогда пишет. Настройка общая для всех "
+                "рекламных аккаунтов.</i>"
+            )
+            markup.add(types.InlineKeyboardButton(
+                "✏️ Изменить пул сообщений",
+                callback_data="ad_set_messages", style="success"))
+            markup.add(types.InlineKeyboardButton(
+                f"⏱ Пауза после входа: {cfg['delay']:.0f} с",
+                callback_data="ad_set_delay", style="primary"))
+            markup.add(types.InlineKeyboardButton(
+                f"⏲ Промежуток: {cfg['interval']:.0f} с",
+                callback_data="ad_set_interval", style="primary"))
         markup.add(types.InlineKeyboardButton(
             "⬅️ Назад в настройки", callback_data="settings_menu", style="primary"))
 
@@ -726,6 +782,9 @@ class TelegramBotController:
             "farm": "🍎 Ферма",
             "level_check": "📊 Проверка уровня",
             "loader": "📦 Грузчик",
+            # Реклама: аккаунт закрепляется за режимом и переключать его
+            # потом нельзя — так и задумано, это отдельный пул.
+            "ad": "📣 Реклама",
             "stop": "⏸ Без задачи",
         }
         buttons = []
@@ -2530,6 +2589,9 @@ class TelegramBotController:
                 )
                 markup.row(
                     types.InlineKeyboardButton("📊 Проверка уровня", callback_data=f"set_task:{bid}:{page}:level_check", style="primary"),
+                    types.InlineKeyboardButton("📣 Реклама", callback_data=f"set_task:{bid}:{page}:ad", style="primary")
+                )
+                markup.row(
                     types.InlineKeyboardButton("⏹ Снять задачу", callback_data=f"set_task:{bid}:{page}:stop", style="danger")
                 )
                 markup.row(types.InlineKeyboardButton("⬅️ Назад", callback_data=f"bot_view:{bid}:{page}", style="primary"))
@@ -2787,6 +2849,51 @@ class TelegramBotController:
 
             elif data == "captcha_ai_menu":
                 self._render_captcha_ai(chat_id, message_id, call.id)
+
+            elif data == "ad_menu":
+                self._render_ad_settings(chat_id, message_id, call.id)
+
+            elif data == "ad_set_messages":
+                ad_settings = getattr(self.manager, "settings", None)
+                if ad_settings is None:
+                    self.bot.answer_callback_query(
+                        call.id, "Настройки недоступны", show_alert=True)
+                    return
+                limits = ad_settings.ad_public()
+                self.user_states[chat_id] = {"action": "ad_messages"}
+                self.bot.send_message(
+                    chat_id,
+                    "<b>✏️ Пул сообщений</b>\n\n"
+                    "Пришли текст: одна строка — одно сообщение. "
+                    f"До {limits['messages_max']} штук, "
+                    f"каждое до {limits['message_limit']} символов.\n\n"
+                    "Пустое сообщение очистит пул.\n"
+                    "Для отмены: /cancel",
+                )
+                self.bot.answer_callback_query(call.id)
+
+            elif data == "ad_set_delay":
+                self.user_states[chat_id] = {"action": "ad_delay"}
+                self.bot.send_message(
+                    chat_id,
+                    "<b>⏱ Пауза после входа</b>\n\n"
+                    "Сколько секунд ждать после подтверждения спавна и "
+                    "игроков, прежде чем сказать первое сообщение.\n"
+                    "Пришли число секунд (0–3600).\n\n"
+                    "Для отмены: /cancel",
+                )
+                self.bot.answer_callback_query(call.id)
+
+            elif data == "ad_set_interval":
+                self.user_states[chat_id] = {"action": "ad_interval"}
+                self.bot.send_message(
+                    chat_id,
+                    "<b>⏲ Промежуток между сообщениями</b>\n\n"
+                    "Сколько секунд между отправками. Пришли число секунд "
+                    "(5–3600).\n\n"
+                    "Для отмены: /cancel",
+                )
+                self.bot.answer_callback_query(call.id)
 
             elif data == "captcha_manual_cycle":
                 settings = getattr(self.manager, "settings", None)
@@ -3446,6 +3553,42 @@ class TelegramBotController:
                     self.bot.reply_to(message, f"❌ {html.escape(str(exc))}")
                     return
                 self._render_captcha_ai(message.chat.id)
+
+            elif action in ("ad_messages", "ad_delay", "ad_interval"):
+                del self.user_states[message.chat.id]
+                settings = getattr(self.manager, "settings", None)
+                if settings is None:
+                    self.bot.reply_to(message, "❌ Настройки недоступны.")
+                    return
+                raw = message.text or ""
+                if action == "ad_messages":
+                    lines = [line.strip() for line in raw.splitlines()]
+                    settings.ad_messages = [line for line in lines if line]
+                    pool = settings.ad_messages
+                    if not pool:
+                        self.bot.reply_to(
+                            message, "✅ Пул очищен. Пока он пуст, реклама не идёт.")
+                    else:
+                        self.bot.reply_to(
+                            message,
+                            f"✅ В пуле {len(pool)} сообщ. Из пула каждый раз "
+                            "берётся одно случайное.")
+                else:
+                    value = raw.strip().replace(",", ".")
+                    try:
+                        number = float(value)
+                    except ValueError:
+                        self.bot.reply_to(message, "❌ Нужно число секунд.")
+                        return
+                    if action == "ad_delay":
+                        settings.ad_delay = number
+                        self.bot.reply_to(
+                            message, f"✅ Пауза после входа: {settings.ad_delay:.0f} с")
+                    else:
+                        settings.ad_interval = number
+                        self.bot.reply_to(
+                            message, f"✅ Промежуток между сообщениями: {settings.ad_interval:.0f} с")
+                self._render_ad_settings(message.chat.id)
 
             elif action == "ai_natural_command":
                 del self.user_states[message.chat.id]

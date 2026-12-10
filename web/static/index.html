@@ -7,11 +7,11 @@
   <meta name="color-scheme" content="dark">
   <title>RakCRMP</title>
   <link rel="icon" href="/art/rakcrmp.webp" type="image/webp">
-  <link rel="stylesheet" href="/style.css?v=garage-8">
+  <link rel="stylesheet" href="/style.css?v=ad-2">
   <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
   <link rel="stylesheet" href="/lua-studio.css?v=1">
   <script src="/lua-studio.js?v=1" defer></script>
-  <script src="/app.js?v=garage-12" defer></script>
+  <script src="/app.js?v=ad-1" defer></script>
 </head>
 <body>
   <div id="gate" class="gate">
@@ -46,6 +46,7 @@
         <button class="dock-btn on" data-view="accounts" aria-current="page"><span class="nav-glyph glyph-fleet" aria-hidden="true"></span>Аккаунты</button>
         <button class="dock-btn" data-view="proxy"><span class="nav-glyph glyph-network" aria-hidden="true"></span>Прокси</button>
         <button class="dock-btn" data-view="create"><span class="nav-glyph glyph-add" aria-hidden="true"></span>Добавить</button>
+        <button class="dock-btn" data-view="ad"><span class="nav-glyph glyph-ad" aria-hidden="true"></span>Реклама</button>
         <button class="dock-btn" data-view="lua"><span class="nav-glyph glyph-lua" aria-hidden="true">&lt;/&gt;</span>Lua</button>
         <button class="dock-btn" data-view="more"><span class="nav-glyph glyph-settings" aria-hidden="true"></span>Настройки</button>
       </nav>
@@ -183,6 +184,34 @@
         </form>
       </section>
 
+      <section class="view" data-view="ad" aria-labelledby="ad-title" hidden>
+        <div class="hero hero-fleet hero-compact">
+          <div class="hero-content">
+            <h1 id="ad-title">Реклама</h1>
+            <p>Отдельные аккаунты: скипают обучение, подтверждают мир и пишут в общий чат.</p>
+          </div>
+        </div>
+        <div class="settings-grid">
+          <form class="card form" id="ad-form">
+            <h2>Сообщения</h2>
+            <label class="fld"><span>Пул сообщений <small>по одному в строке</small></span>
+              <textarea id="ad-messages" rows="6" spellcheck="true" placeholder="Купи слона&#10;Продаю аккаунты&#10;Пиши в личку"></textarea>
+            </label>
+            <p class="hint" id="ad-count">Пул пуст — реклама не пойдёт.</p>
+            <label class="fld"><span>Пауза после входа, сек</span><input id="ad-delay" type="number" min="0" max="3600" step="1" value="20" inputmode="numeric"></label>
+            <label class="fld"><span>Промежуток между сообщениями, сек</span><input id="ad-interval" type="number" min="5" max="3600" step="1" value="20" inputmode="numeric"></label>
+            <p class="hint">Из пула каждый раз берётся одно случайное сообщение, подряд одно и то же не повторяется. Настройка общая для всех рекламных аккаунтов.</p>
+            <button class="btn btn-solid" type="submit">Сохранить</button>
+          </form>
+          <div class="card form">
+            <h2>Аккаунты рекламы</h2>
+            <p class="hint">Режим у этих аккаунтов закреплён: сменить задачу нельзя, иначе пул рекламы утечёт в другие задачи.</p>
+            <div id="ad-bots" class="list bot-grid"></div>
+            <p class="muted" id="ad-empty" hidden>Рекламных аккаунтов пока нет. Создай их на вкладке «Добавить», выбрав задачу «Реклама».</p>
+          </div>
+        </div>
+      </section>
+
       <section class="view studio-view" data-view="lua" aria-labelledby="studio-title" hidden>
         <header class="studio-header">
           <div>
@@ -314,6 +343,7 @@
       <button class="dock-btn on" data-view="accounts" aria-current="page"><span class="nav-glyph glyph-fleet" aria-hidden="true"></span>Аккаунты</button>
       <button class="dock-btn" data-view="proxy"><span class="nav-glyph glyph-network" aria-hidden="true"></span>Прокси</button>
       <button class="dock-btn" data-view="create"><span class="nav-glyph glyph-add" aria-hidden="true"></span>Добавить</button>
+      <button class="dock-btn" data-view="ad"><span class="nav-glyph glyph-ad" aria-hidden="true"></span>Реклама</button>
       <button class="dock-btn" data-view="lua"><span class="nav-glyph glyph-lua" aria-hidden="true">&lt;/&gt;</span>Lua</button>
       <button class="dock-btn" data-view="more"><span class="nav-glyph glyph-settings" aria-hidden="true"></span>Настройки</button>
     </nav>

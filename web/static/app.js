@@ -1,11 +1,16 @@
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const TG = window.Telegram?.WebApp;
-const VIEW_NAMES = { accounts: 'Аккаунты', proxy: 'Прокси', create: 'Добавить', lua: 'Студия Lua', more: 'Настройки' };
+const VIEW_NAMES = { accounts: 'Аккаунты', proxy: 'Прокси', create: 'Добавить', ad: 'Реклама', lua: 'Студия Lua', more: 'Настройки' };
 const TASK_NAMES = {
   lvl: 'Прокачка', quest: 'Квесты', mine: 'Шахта', factory: 'Завод',
-  bus: 'Автобус', farm: 'Ферма', level_check: 'Проверка уровня', stop: 'Без задачи',
+  bus: 'Автобус', farm: 'Ферма', level_check: 'Проверка уровня',
+  ad: 'Реклама', stop: 'Без задачи',
 };
+// Режимы, с которых аккаунт нельзя переключить. Должно совпадать с
+// LOCKED_TASKS в logic/settings.py: панель только не даёт нажать, отказ
+// всё равно приходит с сервера.
+const LOCKED_TASKS = ['ad'];
 const STATUS_LABELS = {
   game: 'В игре', connecting: 'Подключение', offline: 'Остановлен',
   banned: 'Бан', error: 'Ошибка',
@@ -448,6 +453,7 @@ async function readState() {
     renderWho();
     fillServerFilter();
     if (S.view === 'accounts') renderBots();
+    if (S.view === 'ad') renderAdBots();
     renderBulk();
     if (S.view === 'proxy' && !S.vpnLoading) renderVpn();
     updateProxyCounts();
@@ -691,7 +697,7 @@ function renderBots() {
       </div>
       ${S.selectMode ? '' : `<div class="bot-acts">
         <button type="button" class="btn ${running ? 'btn-stop' : 'btn-solid'}" data-act="toggle" ${busy || kind === 'banned' ? 'disabled' : ''}>${busy ? 'Ждём…' : (running ? 'Стоп' : 'Старт')}</button>
-        <button type="button" class="btn" data-act="task" ${busy ? 'disabled' : ''}>Задача</button>
+        <button type="button" class="btn" data-act="task" title="${bot.task_locked ? 'Режим закреплён: сменить нельзя' : 'Сменить задачу'}" ${busy || bot.task_locked ? 'disabled' : ''}>${bot.task_locked ? 'Режим 🔒' : 'Задача'}</button>
         <button type="button" class="btn ${bot.proxy ? 'on' : ''}" data-act="proxy" title="${esc(botProxyLabel(bot))}" ${busy ? 'disabled' : ''}>Прокси</button>
         <button type="button" class="btn" data-act="logs">Логи</button>
       </div>`}`;
@@ -734,7 +740,7 @@ function showBotDetails(bot) {
     <div class="btn-row">
       <button type="button" class="btn btn-solid" data-detail="toggle" ${kind === 'banned' ? 'disabled' : ''}>${isRunning(bot) ? 'Остановить' : 'Запустить'}</button>
       <button type="button" class="btn" data-detail="stats">Обновить статистику</button>
-      <button type="button" class="btn" data-detail="task">Сменить задачу</button>
+      <button type="button" class="btn" data-detail="task" ${bot.task_locked ? 'disabled title="Режим закреплён: сменить нельзя"' : ''}>${bot.task_locked ? 'Режим закреплён 🔒' : 'Сменить задачу'}</button>
       <button type="button" class="btn" data-detail="proxy">Сменить прокси</button>
       <button type="button" class="btn" data-detail="world">В мир</button>
       <button type="button" class="btn" data-detail="logs">Все логи</button>
@@ -1045,6 +1051,10 @@ async function onBotAction(bot, action) {
       return await execute(running ? 'stop' : 'start', { id }, running ? 'Команда остановки отправлена' : 'Команда запуска отправлена');
     }
     if (action === 'task') {
+      if (bot.task_locked) {
+        toast(`${nick}: режим «${TASK_NAMES[bot.task_locked] || bot.task_locked}» закреплён — сменить нельзя`);
+        return;
+      }
       const tasks = S.config?.tasks || Object.keys(TASK_NAMES);
       const task = await choose('Задача для ' + nick, tasks.map(value => ({
         label: TASK_NAMES[value] || value, value, note: value === bot.task ? 'Текущая задача' : '',
@@ -1492,6 +1502,112 @@ async function loadSettings() {
   }
 }
 
+// Реклама в общем чате: пул сообщений и тайминги. Настройка общая на
+// всех рекламных аккаунтов — они берут её из bot_settings.json.
+async function loadAd() {
+  renderAdBots();
+  try {
+    const response = await api('settings');
+    const ad = (response.result || {}).ad;
+    if (!ad || S.view !== 'ad') return;
+    const box = $('#ad-messages');
+    if (document.activeElement !== box) box.value = (ad.messages || []).join('\n');
+    if (document.activeElement !== $('#ad-delay')) $('#ad-delay').value = String(Math.round(ad.delay ?? 20));
+    if (document.activeElement !== $('#ad-interval')) $('#ad-interval').value = String(Math.round(ad.interval ?? 20));
+    renderAdCount();
+  } catch (error) {
+    fail(error);
+  }
+}
+
+function renderAdCount() {
+  const lines = $('#ad-messages').value.split('\n').map(line => line.trim()).filter(Boolean);
+  const box = $('#ad-count');
+  box.textContent = lines.length
+    ? `В пуле ${lines.length} ${lines.length === 1 ? 'сообщение' : 'сообщений'} — каждый раз берётся одно случайное.`
+    : 'Пул пуст — реклама не пойдёт.';
+}
+
+async function onAdSettings(event) {
+  event.preventDefault();
+  const button = $('button[type=submit]', event.currentTarget);
+  button.disabled = true;
+  try {
+    const messages = $('#ad-messages').value.split('\n').map(line => line.trim()).filter(Boolean);
+    const response = await api('settings', {
+      ad_messages: messages,
+      ad_delay: Number($('#ad-delay').value) || 0,
+      ad_interval: Number($('#ad-interval').value) || 20,
+    });
+    const ad = (response.result || {}).ad;
+    if (ad) {
+      $('#ad-messages').value = (ad.messages || []).join('\n');
+      $('#ad-delay').value = String(Math.round(ad.delay));
+      $('#ad-interval').value = String(Math.round(ad.interval));
+      renderAdCount();
+    }
+    good('Реклама сохранена');
+  } catch (error) {
+    fail(error);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function renderAdBots() {
+  const list = $('#ad-bots');
+  if (!list) return;
+  const bots = S.bots.filter(bot => bot.task_key === 'ad' || bot.task_locked === 'ad');
+  $('#ad-empty').hidden = bots.length > 0;
+  const usage = countProxyAccounts(S.bots);
+  list.replaceChildren(...bots.map(bot => {
+    const card = document.createElement('article');
+    const kind = statusKind(bot);
+    const report = bot.lvl?.report || {};
+    const running = isRunning(bot);
+    const busy = S.pendingBots.has(bot.id);
+    const nick = bot.nickname || `Аккаунт #${bot.id}`;
+    const phase = kind === 'error' ? bot.status : (report.phase || '');
+    card.className = 'bot ad-card';
+    card.dataset.botId = String(bot.id);
+    card.dataset.kind = kind;
+    card.style.setProperty('--avatar-hue', String((Number(bot.id) * 47 + 13) % 360));
+    card.innerHTML = `
+      <div class="bot-top">
+        <span class="bot-avatar" aria-hidden="true">${esc([...nick].slice(0, 2).join(''))}</span>
+        <div class="bot-top-main">
+          <h3><button type="button" class="bot-profile" data-ad-act="details">${esc(nick)}</button></h3>
+          <div class="proxy-line account-proxy"><span>${esc(bot.server || '—')}</span>${proxyCountsMarkup(botProxyKey(bot), usage)}</div>
+        </div>
+      </div>
+      <div class="bot-state">
+        <span class="status ${kind}" title="${esc(bot.status)}"><i class="dot ${kind}"></i>${STATUS_LABELS[kind]}</span>
+        ${phase ? `<span class="bot-line">${esc(phase)}</span>` : ''}
+      </div>
+      <div class="bot-meta">
+        <span>Отправлено<b class="num">${esc(report.sent ?? 0)}</b></span>
+        <span>Пропущено<b class="num">${esc(report.skipped ?? 0)}</b></span>
+        <span>Игроки<b class="num">${esc(report.players ?? 0)}</b></span>
+      </div>
+      <div class="bot-acts">
+        <button type="button" class="btn ${running ? 'btn-stop' : 'btn-solid'}" data-ad-act="toggle" ${busy || kind === 'banned' ? 'disabled' : ''}>${busy ? 'Ждём…' : (running ? 'Стоп' : 'Старт')}</button>
+        <button type="button" class="btn" data-ad-act="logs">Логи</button>
+        <button type="button" class="btn" data-ad-act="details">Карточка</button>
+      </div>`;
+    for (const control of $$('[data-ad-act]', card)) {
+      control.onclick = () => {
+        const current = S.bots.find(item => item.id === bot.id);
+        if (!current) return;
+        const act = control.dataset.adAct;
+        if (act === 'logs') showAccountLogs(current);
+        else if (act === 'details') showBotDetails(current);
+        else onBotAction(current, act);
+      };
+    }
+    return card;
+  }));
+}
+
 // Капча через ИИ: общие настройки бота. Токен панель не показывает —
 // поле остаётся пустым, пока не введёшь новый.
 function renderCaptchaSettings(ai) {
@@ -1562,12 +1678,22 @@ function showView(name) {
     window.scrollTo({ top: 0 });
     if (name === 'accounts') renderBots();
     if (name === 'proxy') loadVpn();
+    if (name === 'ad') loadAd();
     if (name === 'more') loadSettings();
     if (name === 'lua') luaStudio.open();
   }
 }
 
 function wire() {
+  $('#ad-form').onsubmit = onAdSettings;
+  $('#ad-messages').oninput = renderAdCount;
+  $('#c-task').onchange = () => {
+    const hint = $('#create-hint');
+    if (!hint) return;
+    hint.textContent = LOCKED_TASKS.includes($('#c-task').value)
+      ? 'Реклама: режим закрепляется за аккаунтом и меняться не будет.'
+      : 'Для одного аккаунта можно указать собственный ник.';
+  };
   $('#gate-telegram').onclick = doTelegram;
   $('#login-form').onsubmit = event => doLogin(event, 'login');
   $('#key-form').onsubmit = event => doLogin(event, 'key');

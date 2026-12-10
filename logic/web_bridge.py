@@ -486,6 +486,11 @@ class WebBridge:
         bot = self.manager.bots.get(bot_id)
         if bot is None:
             raise ValueError(f"бот #{bot_id} не найден")
+        locked = getattr(bot, "task_locked", "") or ""
+        if locked and str(task).strip().lower() != locked:
+            raise ValueError(
+                f"Аккаунт закреплён за режимом «{locked}» — сменить задачу нельзя"
+            )
         note = bot.set_task(task)
         self.manager.save_accounts()
         return {"task": task, "note": note}
@@ -796,9 +801,18 @@ class WebBridge:
                 settings.captcha_ai_model = str(args["captcha_ai_model"] or "")
             if "captcha_manual" in args:
                 settings.captcha_manual = str(args["captcha_manual"] or "off")
+            # Реклама: пул сообщений строкой (по одному в строке) или
+            # списком, пауза после входа и промежуток между отправками.
+            if "ad_messages" in args:
+                settings.ad_messages = args["ad_messages"] or []
+            if "ad_delay" in args:
+                settings.ad_delay = args["ad_delay"]
+            if "ad_interval" in args:
+                settings.ad_interval = args["ad_interval"]
         return {"base_password": settings.password_or(),
                 "default_task": settings.default_task,
-                "captcha_ai": settings.captcha_ai_public()}
+                "captcha_ai": settings.captcha_ai_public(),
+                "ad": settings.ad_public()}
 
     # --- снимки -------------------------------------------------------
 
@@ -847,6 +861,10 @@ class WebBridge:
                 "stats_updated_at": level["stats_updated_at"],
                 "money": getattr(bot, "money", 0),
                 "task": task or bot.default_task_name or "нет",
+                # Ключ задачи отдельно от человеческого названия: по нему
+                # панель раскладывает аккаунты по вкладкам.
+                "task_key": getattr(bot, "default_task_name", "") or "",
+                "task_locked": getattr(bot, "task_locked", "") or "",
                 "proxy": proxy,
                 "proxy_node": proxy_node,
                 "proxy_key": proxy_node or (legacy_proxy.key if legacy_proxy else ""),

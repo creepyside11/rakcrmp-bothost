@@ -29,7 +29,23 @@ SETTINGS_FILE = state_path("bot_settings.json")
 DEFAULT_TASK = "lvl"
 
 # Задачи, которые вообще имеет смысл ставить новому аккаунту.
-KNOWN_TASKS = ("lvl", "quest", "mine", "factory", "bus", "farm", "level_check", "stop")
+KNOWN_TASKS = ("lvl", "quest", "mine", "factory", "bus", "farm", "level_check",
+               "ad", "stop")
+
+# Задачи, с которых аккаунт нельзя переключить. Реклама — отдельный
+# способ: аккаунты под неё создаются пачкой, живут в своей вкладке и
+# переключение режима у них запрещено. Иначе «рекламный» аккаунт уезжает
+# в качку, и пул рекламы молча пустеет.
+LOCKED_TASKS = ("ad",)
+
+# Реклама в общем чате: пул сообщений и тайминги.
+# AD_DELAY — сколько ждать после подтверждения спавна и игроков, прежде
+# чем сказать первое сообщение. AD_INTERVAL — промежуток между отправками.
+AD_DELAY = 20.0
+AD_INTERVAL = 20.0
+# Сообщение длиннее этого сервер обрезает сам, и в чат уезжает обрубок.
+AD_MESSAGE_LIMIT = 128
+AD_MESSAGES_MAX = 40
 
 # Пароль по умолчанию. Он же подставляется в мастер массовой регистрации,
 # если человек не ввёл свой.
@@ -89,6 +105,11 @@ class Settings:
             # fallback — ИИ пробует сам, при ошибке (503/лимит/пустой ответ)
             # картинка уходит в чат и человек пишет ответ сообщением.
             "captcha_manual": "off",
+            # Реклама в общем чате. Пул: каждый раз берётся одно случайное
+            # сообщение, чтобы в чат не уходила одна и та же строка.
+            "ad_messages": [],
+            "ad_delay": AD_DELAY,
+            "ad_interval": AD_INTERVAL,
         }
         self.load()
 
@@ -110,7 +131,8 @@ class Settings:
                         "replace_proxy", "captcha_ai_enabled",
                         "captcha_ai_media", "captcha_ai_base_url",
                         "captcha_ai_api_key", "captcha_ai_model",
-                        "captcha_manual"):
+                        "captcha_manual", "ad_messages", "ad_delay",
+                        "ad_interval"):
                 if key in data:
                     self._data[key] = data[key]
 
@@ -264,6 +286,86 @@ class Settings:
         with self._lock:
             self._data["captcha_manual"] = value
         self.save()
+
+    # --- реклама ------------------------------------------------------
+
+    @property
+    def ad_messages(self) -> list:
+        """Пул сообщений. Пустые строки и дубли отбрасываются."""
+        with self._lock:
+            raw = self._data.get("ad_messages") or []
+        if isinstance(raw, str):
+            raw = raw.splitlines()
+        clean = []
+        for item in raw if isinstance(raw, (list, tuple)) else ():
+            text = str(item or "").strip()
+            if text and text not in clean:
+                clean.append(text[:AD_MESSAGE_LIMIT])
+            if len(clean) >= AD_MESSAGES_MAX:
+                break
+        return clean
+
+    @ad_messages.setter
+    def ad_messages(self, value) -> None:
+        if isinstance(value, str):
+            value = value.splitlines()
+        clean = []
+        for item in value if isinstance(value, (list, tuple)) else ():
+            text = str(item or "").strip()
+            if text and text not in clean:
+                clean.append(text[:AD_MESSAGE_LIMIT])
+            if len(clean) >= AD_MESSAGES_MAX:
+                break
+        with self._lock:
+            self._data["ad_messages"] = clean
+        self.save()
+
+    @staticmethod
+    def _clamp_seconds(raw, default: float, low: float, high: float) -> float:
+        """Секунды из чего угодно: мусор даёт значение по умолчанию."""
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            value = float(default)
+        if value != value:  # nan
+            value = float(default)
+        return max(low, min(high, value))
+
+    @property
+    def ad_delay(self) -> float:
+        """Пауза после подтверждения спавна перед первым сообщением."""
+        with self._lock:
+            raw = self._data.get("ad_delay", AD_DELAY)
+        return self._clamp_seconds(raw, AD_DELAY, 0.0, 3600.0)
+
+    @ad_delay.setter
+    def ad_delay(self, value) -> None:
+        with self._lock:
+            self._data["ad_delay"] = self._clamp_seconds(value, AD_DELAY, 0.0, 3600.0)
+        self.save()
+
+    @property
+    def ad_interval(self) -> float:
+        """Промежуток между сообщениями в чат."""
+        with self._lock:
+            raw = self._data.get("ad_interval", AD_INTERVAL)
+        return self._clamp_seconds(raw, AD_INTERVAL, 5.0, 3600.0)
+
+    @ad_interval.setter
+    def ad_interval(self, value) -> None:
+        with self._lock:
+            self._data["ad_interval"] = self._clamp_seconds(value, AD_INTERVAL, 5.0, 3600.0)
+        self.save()
+
+    def ad_public(self) -> dict:
+        """Настройки рекламы для мини-приложения и Telegram."""
+        return {
+            "messages": self.ad_messages,
+            "delay": self.ad_delay,
+            "interval": self.ad_interval,
+            "message_limit": AD_MESSAGE_LIMIT,
+            "messages_max": AD_MESSAGES_MAX,
+        }
 
     def captcha_ai_public(self) -> dict:
         """Настройки капчи для интерфейсов. Ключ наружу не отдаётся."""

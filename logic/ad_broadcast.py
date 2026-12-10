@@ -1,0 +1,362 @@
+"""Рекламный бот: зашёл, скипнул обучение, дождался мира и говорит в чат.
+
+ЗАЧЕМ ОТДЕЛЬНАЯ ЗАДАЧА
+    Прокачка уровня и реклама расходятся в самом начале. Качке нужна
+    точка на вокзале и /bg, рекламе — только общий мир: бот стоит там,
+    куда его высадил сервер, и пишет в чат. Смешивать это в одной задаче
+    значило бы тащить в рекламу переходы и /bg, которые ей не нужны.
+
+ПОРЯДОК
+    1. Ждём настоящий спавн (не небо, не зона авторизации).
+    2. Скипаем обучение: диалоги Дяди Славы и вводные окна. Пропуск
+       работает всё время, пока задача жива, — окна приходят и после
+       спавна, и во время паузы перед первым сообщением.
+    3. Подтверждаем мир по стриму игроков. Спавн сам по себе ничего не
+       значит: сервер отдаёт позицию и чат раньше, чем пускает в поток
+       игроков. Если рядом никого — ждём дальше и в чат не пишем.
+    4. Пауза AD_DELAY (по умолчанию 20 с) — чтобы бот не сказал первое
+       сообщение в ту же секунду, как оказался в мире.
+    5. Дальше цикл: взять сообщение из пула, отправить, подождать
+       AD_INTERVAL (по умолчанию 20 с), снова.
+
+ПУЛ СООБЩЕНИЙ
+    Сообщений может быть сколько угодно (до AD_MESSAGES_MAX). Каждый раз
+    берётся одно случайное, и подряд одно и то же не повторяется: два
+    одинаковых сообщения подряд в чате выглядят как спам-скрипт.
+    Одно сообщение в пуле — оно и берётся, повтор неизбежен.
+"""
+
+from __future__ import annotations
+
+import random
+import threading
+import time
+
+from logic.bot_tasks import BaseTask
+from logic.level_check import _skip_button
+from logic.menu import dialog_signature
+from logic.npc_dialog import clean
+from logic.spawn import is_spawned_position
+
+TASK_KEY = "ad"
+
+
+class AdBroadcastTask(BaseTask):
+    """Реклама в общем чате с подтверждением мира перед первой отправкой."""
+
+    # Сколько ждём спавн после входа.
+    SPAWN_TIMEOUT = 180.0
+    # Тишина по диалогам после спавна: пока идут окна обучения, спавн ещё
+    # не финальный.
+    QUIET_SECONDS = 3.0
+    # Сколько ждём игроков в стриме, прежде чем попробовать снова.
+    PLAYERS_TIMEOUT = 120.0
+    # Пауза между попытками подтвердить мир, если игроков не было.
+    PLAYERS_RETRY = 30.0
+    # Опрос позиции и остановки.
+    POLL = 0.25
+    # Сколько максимум ждём тишину по диалогам обучения. Обучение может
+    # сыпать окнами бесконечно (каждое пропускается, приходит следующее),
+    # и без потолка задача стояла бы в этом цикле вечно.
+    TUTORIAL_WAIT = 90.0
+
+    def __init__(self, bot_instance):
+        super().__init__(bot_instance)
+        self.name = "Реклама в чате"
+        self._stop_event = threading.Event()
+        self._lock = threading.RLock()
+        self._last_dialog_at = time.monotonic()
+        self._verification = False
+        self._skipped = 0
+        self._npc_reply = None
+        self._sent = 0
+        self._last_text = ""
+        self._phase = "ожидание входа"
+        self._next_at = 0.0
+        self._players = 0
+        self._started_at = time.time()
+
+    # --- состояние ----------------------------------------------------
+
+    def start(self):
+        if self.running:
+            return
+        self.running = True
+        self.thread = threading.Thread(target=self._run_loop, daemon=True)
+        self.thread.start()
+        self.bot.add_log(f"[TASK] Задача '{self.name}' запущена")
+
+    def stop(self):
+        with self._lock:
+            super().stop()
+            self._stop_event.set()
+            self._phase = "остановлено"
+
+    @property
+    def report(self) -> dict:
+        with self._lock:
+            return {
+                "phase": self._phase,
+                "skipped": self._skipped,
+                "sent": self._sent,
+                "players": self._players,
+                "next_in": max(0.0, round(self._next_at - time.time(), 1)),
+                "last": self._last_text,
+            }
+
+    def _say(self, message: str) -> None:
+        try:
+            self.bot.add_log(f"[РЕКЛАМА] {message}")
+        except Exception:
+            pass
+
+    def _active(self) -> bool:
+        """Жива ли задача и можно ли сейчас работать с ботом.
+
+        Сессию берём у бота, а не ту, что была в конструкторе: после
+        первого обрыва приходит новый объект, и жёсткая привязка к
+        старому оставила бы задачу «неактивной» навсегда — бот висел бы
+        в цикле переподключения и не сказал ни строки.
+        """
+        if not self.running or self.bot.stopping or self.bot.is_banned:
+            return False
+        if getattr(self.bot, "manual_web_control", False):
+            return False
+        if getattr(self.bot, "lua_ui_control", False):
+            return False
+        session = getattr(self.bot, "session", None)
+        if session is None or not getattr(session, "connected", False):
+            return False
+        if session is not self.session:
+            self.session = session
+            self.api = getattr(self.bot, "api", None)
+        return True
+
+    def _sleep(self, seconds: float) -> bool:
+        """Пауза с остановкой. True — задачу остановили."""
+        return self._stop_event.wait(max(0.0, seconds))
+
+    # --- обучение -----------------------------------------------------
+
+    def on_receive_json(self, interface_id, data):
+        """Капча входа: пока она висит, спавн не финальный."""
+        if interface_id != 26 or not isinstance(data, dict):
+            return
+        with self._lock:
+            if data.get("c") == 1:
+                self._verification = False
+                self._last_dialog_at = time.monotonic()
+            elif data.get("u"):
+                if not self._verification:
+                    self._say("проверка входа — жду её закрытия")
+                self._verification = True
+
+    def on_npc_dialog(self, name, text, model, buttons):
+        """Диалог НПС: скипаем только подписанный пропуск обучения."""
+        with self._lock:
+            if not self._active() or self._verification:
+                return
+            options = [
+                (int(button["key"]), button.get("text"))
+                for button in buttons or ()
+                if isinstance(button, dict) and str(button.get("key")).isdecimal()
+            ]
+            key = _skip_button(name, text, options)
+            if key is None:
+                return
+            now = time.monotonic()
+            signature = (clean(name), clean(text), key)
+            if signature == self._npc_reply and now - self._last_dialog_at < 2.0:
+                return
+            if self.api.send_npc_dialog_response(key):
+                self._npc_reply = signature
+                self._last_dialog_at = now
+                self._skipped += 1
+                self._say(f"пропущен вводный диалог «{clean(name) or 'НПС'}» (кнопка {key})")
+
+    def on_dialog(self, dialog_id, style, title, info, button1="", button2=""):
+        """SA-MP диалог. У списков и полей ввода другой смысл кнопок."""
+        if style != 0:
+            return
+        with self._lock:
+            if not self._active() or self._verification:
+                return
+            choice = _skip_button(title, info, ((1, button1), (0, button2)))
+            if choice is None:
+                return
+            try:
+                ok = self.bot.menu_answerer.answer(
+                    self.session, dialog_id, response=choice,
+                    signature=dialog_signature(style, title, info),
+                    note="пропуск обучения",
+                )
+            except Exception as exc:
+                self._say(f"пропуск диалога не ушёл: {exc!r}")
+                return
+            if ok:
+                self._last_dialog_at = time.monotonic()
+                self._skipped += 1
+                self._say(f"пропущен вводный диалог «{clean(title)}»")
+
+    # --- ожидания -----------------------------------------------------
+
+    def _wait_spawn(self) -> bool:
+        """Дождаться настоящего спавна. True — бот в мире."""
+        deadline = time.monotonic() + self.SPAWN_TIMEOUT
+        announced = False
+        while time.monotonic() < deadline:
+            if self._stop_event.is_set() or not self._active():
+                return False
+            try:
+                pos = self.api.getbotposition()
+            except Exception:
+                pos = None
+            if is_spawned_position(pos):
+                if not announced:
+                    coords = ", ".join(f"{float(v):.1f}" for v in pos[:3])
+                    self._say(f"спавн подтверждён ({coords})")
+                    announced = True
+                return True
+            self._sleep(self.POLL)
+        self._say("спавн не подтвердился за отведённое время")
+        return False
+
+    def _wait_players(self) -> int:
+        """Игроки в стриме — единственное доказательство общего мира."""
+        from logic.real_world import wait_players
+
+        found = wait_players(
+            self.bot, self.PLAYERS_TIMEOUT, log=self._say,
+            expected_session=self.session,
+        )
+        with self._lock:
+            self._players = len(found)
+        return len(found)
+
+    # --- сообщения ----------------------------------------------------
+
+    def _pool(self) -> list:
+        settings = getattr(getattr(self.bot, "manager", None), "settings", None)
+        if settings is None:
+            return []
+        try:
+            return list(settings.ad_messages)
+        except Exception:
+            return []
+
+    def _pick(self, pool: list) -> str:
+        """Случайное сообщение из пула, не то же, что в прошлый раз."""
+        if len(pool) == 1:
+            return pool[0]
+        choices = [text for text in pool if text != self._last_text] or pool
+        return random.choice(choices)
+
+    def _timings(self):
+        settings = getattr(getattr(self.bot, "manager", None), "settings", None)
+        delay = 20.0
+        interval = 20.0
+        if settings is not None:
+            try:
+                delay = float(settings.ad_delay)
+                interval = float(settings.ad_interval)
+            except Exception:
+                pass
+        return delay, interval
+
+    def _send_once(self, pool: list) -> bool:
+        text = self._pick(pool)
+        try:
+            self.api.sendchat(text)
+        except Exception as exc:
+            self._say(f"сообщение не ушло: {exc!r}")
+            return False
+        with self._lock:
+            self._sent += 1
+            self._last_text = text
+        self._say(f"в чат: {text!r} (всего {self._sent})")
+        return True
+
+    # --- цикл ---------------------------------------------------------
+
+    def _run_loop(self):
+        try:
+            if not self._wait_spawn() or not self._active():
+                return
+
+            # Обучение может доигрывать окнами и после спавна. Ждём тишину:
+            # пока идут диалоги, спавн не финальный и мир не подтверждён.
+            tutorial_deadline = time.monotonic() + self.TUTORIAL_WAIT
+            while self.running:
+                quiet = time.monotonic() - self._last_dialog_at
+                if quiet >= self.QUIET_SECONDS and not self._verification:
+                    break
+                if time.monotonic() > tutorial_deadline:
+                    self._say(f"обучение не затихло за {self.TUTORIAL_WAIT:.0f}с — иду дальше")
+                    break
+                with self._lock:
+                    self._phase = "пропуск обучения"
+                self._sleep(self.POLL)
+
+            delay, interval = self._timings()
+            pool = self._pool()
+            if not pool:
+                self._say("пул сообщений пуст — реклама не пойдёт, заполни его в настройках")
+                with self._lock:
+                    self._phase = "нет сообщений"
+                return
+
+            # Мир. Без игроков в чат не пишем: сообщение в пустоту — это
+            # лишний признак бота и никакой рекламы.
+            while self.running and self._active():
+                with self._lock:
+                    self._phase = "проверка мира"
+                players = self._wait_players()
+                if players:
+                    self._say(f"игроки есть ({players}) — всё ок, мир подтверждён")
+                    break
+                self._say("игроков рядом нет — жду и повторяю проверку")
+                if self._sleep(self.PLAYERS_RETRY):
+                    return
+            else:
+                return
+            if not self._active():
+                return
+
+            with self._lock:
+                self._phase = "пауза перед первым сообщением"
+                self._next_at = time.time() + delay
+            self._say(f"первое сообщение через {delay:.0f}с")
+            if self._sleep(delay):
+                return
+
+            while self.running and self._active():
+                # Пул перечитываем каждый раз: правки в настройках должны
+                # работать без перезапуска бота.
+                pool = self._pool()
+                if not pool:
+                    self._say("пул сообщений опустел — стою")
+                    with self._lock:
+                        self._phase = "нет сообщений"
+                    return
+                delay, interval = self._timings()
+                with self._lock:
+                    self._phase = "отправка"
+                self._send_once(pool)
+                with self._lock:
+                    self._phase = "пауза между сообщениями"
+                    self._next_at = time.time() + interval
+                if self._sleep(interval):
+                    return
+                # Соединение могло упасть: ждём переподключения, а не
+                # сыпем в закрытую сессию.
+                while self.running and not self._active():
+                    if self._sleep(5.0):
+                        return
+                    if not self._wait_spawn() or not self._active():
+                        continue
+        except Exception as exc:
+            self._say(f"цикл упал: {exc!r}")
+        finally:
+            with self._lock:
+                if self._phase != "остановлено":
+                    self._phase = "завершено"
