@@ -915,6 +915,24 @@ class TelegramBotController:
         "done": "на точке",
     }
 
+    def _coords_line(self, b) -> str:
+        """Текущие координаты бота. Раньше их не было видно нигде, кроме
+        панели, и понять, идёт бот на ферму или стоит, было нельзя."""
+        api = getattr(b, "api", None)
+        if api is None:
+            return ""
+        try:
+            pos = api.getbotposition()
+        except Exception:
+            return ""
+        if not pos or len(pos) < 3:
+            return ""
+        try:
+            coords = f"{float(pos[0]):.1f}, {float(pos[1]):.1f}, {float(pos[2]):.1f}"
+        except (TypeError, ValueError):
+            return ""
+        return f"\n🧭 Координаты: <code>{coords}</code>"
+
     def _point_line(self, b) -> str:
         """Строка про вокзал и точку качки для карточки бота."""
         station = getattr(b, "lvl_spawn_name", None)
@@ -1007,6 +1025,7 @@ class TelegramBotController:
         # которую он ушёл: по карточке видно, кто где стоит, а не только
         # «в игре».
         point_str = self._point_line(b)
+        coords_str = self._coords_line(b)
         proxy_str = f"\n🌐 Прокси: <code>{b.proxy}</code>" if b.proxy else ""
         task_str = b.active_task.name if b.active_task else (b.default_task_name or "нет")
         goal_str = (
@@ -1022,7 +1041,7 @@ class TelegramBotController:
             f"Статус: <b>{self._format_status_badge(b.status)}</b>\n"
             f"Уровень: <b>{b.get_level()}</b>\n"
             f"Баланс: <b>{b.get_balance_str()}</b>\n"
-            f"Задача: <code>{task_str}</code>{goal_str}{point_str}{loc_str}{proxy_str}\n"
+            f"Задача: <code>{task_str}</code>{goal_str}{coords_str}{point_str}{loc_str}{proxy_str}\n"
             f"Пароль: <code>{b.password}</code>"
         )
 

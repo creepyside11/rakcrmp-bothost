@@ -659,6 +659,9 @@ function renderBots() {
     card.dataset.botId = id;
     card.dataset.kind = kind;
     card.style.setProperty('--avatar-hue', String((Number(bot.id) * 47 + 13) % 360));
+    const coords = bot.position?.length === 3
+      ? bot.position.map(value => Number(value).toFixed(1)).join(' / ')
+      : '';
     const levelProgress = Number(bot.exp_percent);
     const hasProgress = bot.exp_percent != null && Number.isFinite(levelProgress);
     if (hasProgress) card.style.setProperty('--level-progress', Math.min(100, Math.max(0, levelProgress)) + '%');
@@ -680,6 +683,7 @@ function renderBots() {
         <span class="status ${kind}" title="${esc(bot.status)}"><i class="dot ${kind}"></i>${STATUS_LABELS[kind]}</span>
         ${note ? `<span class="bot-line" title="${esc(note)}">${esc(note)}</span>` : ''}
       </div>
+      ${coords ? `<div class="bot-coords" title="Текущие координаты">🧭 ${esc(coords)}</div>` : ''}
       <div class="bot-meta">
         <span class="level-cell">Уровень<b class="num">${esc(bot.level_num ?? '—')}${bot.exp_percent != null ? ' · ' + esc(bot.exp_percent) + '%' : ''}</b>${hasProgress ? '<i class="level-track" aria-hidden="true"></i>' : ''}</span>
         <span>Баланс<b class="num">${shortMoney.format(bot.money || 0)}</b></span>

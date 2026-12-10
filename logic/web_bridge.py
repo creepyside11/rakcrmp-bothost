@@ -432,6 +432,17 @@ class WebBridge:
             raise ValueError(f"бот #{bot_id} не подключён")
         target = tuple(float(args[k]) for k in ("x", "y", "z"))
         session = bot.session
+        add_log = getattr(bot, "add_log", None) or (lambda _m: None)
+
+        def where():
+            try:
+                pos = bot.api.getbotposition()
+                return f"{float(pos[0]):.1f}, {float(pos[1]):.1f}, {float(pos[2]):.1f}"
+            except Exception:
+                return "координат нет"
+
+        add_log(f"[ПАНЕЛЬ] delta-переход на "
+                f"{target[0]:.1f}, {target[1]:.1f}, {target[2]:.1f} · от {where()}")
         engine = DeltaTeleport(
             session.players.bot,
             bot.api._delta_sync_sender,
@@ -447,7 +458,12 @@ class WebBridge:
             if was_enabled:
                 session.sync.stop()
             try:
-                engine.run(target)
+                result = engine.run(target)
+                add_log(f"[ПАНЕЛЬ] delta-переход {result.get('status')}: "
+                        f"{result.get('distance', 0):.0f} м за "
+                        f"{result.get('elapsed', 0):.0f} с · сейчас {where()}")
+            except Exception as exc:
+                add_log(f"[ПАНЕЛЬ] delta-переход упал: {type(exc).__name__}: {exc}")
             finally:
                 if was_enabled and session.connected:
                     session.sync.start()

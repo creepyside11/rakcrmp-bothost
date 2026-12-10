@@ -97,5 +97,98 @@ class SpawnWaitTest(unittest.TestCase):
         self.assertFalse(task._wait_spawn_settle())
 
 
+class TravelLogTest(unittest.TestCase):
+    """Переход на точку пишет в лог координаты и способ движения."""
+
+    TARGET = (1652.665, 1301.039, 12.119)
+
+    class Api:
+        def __init__(self, start):
+            self.pos = tuple(start)
+            self.moves = []
+        def getbotposition(self):
+            return self.pos
+        def MoveToCoord(self, *args, **kwargs):
+            self.moves.append(args)
+            self.pos = tuple(float(v) for v in args[:3])
+            return 7
+        def StopMoveToCoord(self, *args, **kwargs):
+            pass
+
+    class Session:
+        connected = True
+
+        class sync:
+            enabled = False
+
+    class Bot:
+        def __init__(self, start):
+            self.api = TravelLogTest.Api(start)
+            self.session = TravelLogTest.Session()
+            self.logs = []
+        def add_log(self, message):
+            self.logs.append(message)
+
+    def _task(self, start):
+        task = FarmTask(self.Bot(start))
+        task.running = True
+        return task
+
+    def test_already_on_point_logs_coords(self):
+        task = self._task(self.TARGET)
+        task._travel(task.bot, self.TARGET)
+        self.assertIn('Уже на точке', task.bot.logs[-1])
+        self.assertIn('1652.7', task.bot.logs[-1])
+
+    def test_walk_fallback_reports_start_and_arrival(self):
+        task = self._task((0.0, 0.0, 0.0))
+        task.DELTA_MIN_DISTANCE = 40.0
+        task._travel(task.bot, self.TARGET)
+        joined = '\n'.join(task.bot.logs)
+        self.assertIn('Иду шагом', joined)
+        self.assertIn('0.0, 0.0, 0.0', joined)
+        self.assertIn('На месте (шаг)', joined)
+        self.assertTrue(task.bot.api.moves, 'движение не отправлено')
+
+    def test_delta_used_for_long_distance(self):
+        task = self._task((0.0, 0.0, 0.0))
+        task.bot.api._delta_sync_sender = object()
+        task.bot.session.players = type('P', (), {'bot': object()})()
+        task.bot.session.connected = True
+        calls = {}
+
+        class FakeEngine:
+            def __init__(self, *args, **kwargs):
+                calls['engine'] = self
+                self.on_progress = kwargs.get('on_progress')
+            def run(self, target):
+                calls['target'] = target
+                return {'status': 'ok', 'distance': 100.0, 'elapsed': 12.0}
+
+        with patch('logic.delta_teleport.DeltaTeleport', FakeEngine):
+            task._travel(task.bot, self.TARGET)
+        joined = '\n'.join(task.bot.logs)
+        self.assertIn('Иду delta-переходом', joined)
+        self.assertIn('На месте (delta)', joined)
+        self.assertEqual(calls['target'], self.TARGET)
+
+    def test_delta_failure_falls_back_to_walk(self):
+        task = self._task((0.0, 0.0, 0.0))
+        task.bot.api._delta_sync_sender = object()
+        task.bot.session.players = type('P', (), {'bot': object()})()
+
+        class FakeEngine:
+            def __init__(self, *args, **kwargs):
+                pass
+            def run(self, target):
+                return {'status': 'aborted', 'reason': 'server_reset'}
+
+        with patch('logic.delta_teleport.DeltaTeleport', FakeEngine):
+            task._travel(task.bot, self.TARGET)
+        joined = '\n'.join(task.bot.logs)
+        self.assertIn('delta не дошла', joined)
+        self.assertIn('Иду шагом', joined)
+
+
 if __name__ == '__main__':
     unittest.main()

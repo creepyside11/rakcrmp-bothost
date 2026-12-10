@@ -261,12 +261,24 @@ class FarmRunner:
         except Exception:
             return 99999.0
 
+    def _pos_str(self):
+        """Текущие координаты для лога."""
+        try:
+            pos = self._pos()
+            return f"{float(pos[0]):.1f}, {float(pos[1]):.1f}, {float(pos[2]):.1f}"
+        except Exception:
+            return "координат нет"
+
     def _goto(self, target, label):
         d = self._dist(target)
         if d <= self.arrive_radius:
             return f"уже на {label} ({d:.1f}м)"
         self.travel(self.bot, target)
-        return f"телепорт на {label}, было {d:.0f}м"
+        # Точку называем вместе с координатами: по логу видно, куда именно
+        # задача ушла и где бот оказался, а не только «перешёл на точку».
+        tx, ty, tz = (float(v) for v in target)
+        return (f"перешёл на {label} ({tx:.1f}, {ty:.1f}, {tz:.1f}), "
+                f"было {d:.0f}м, сейчас {self._pos_str()}")
 
     def _take_menu(self, *needles, window=MENU_WAIT):
         """Взять из очереди меню, где есть нужный пункт.

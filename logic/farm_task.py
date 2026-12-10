@@ -24,6 +24,12 @@ class FarmTask(BaseTask):
     SPAWN_TIMEOUT = 180.0
     # Нет прогресса столько секунд — команду движения повторяем.
     TRAVEL_STUCK = 12.0
+    # Как часто писать в лог, где бот сейчас. Раньше в логе была одна
+    # строка «телепорт на точку фермы» и дальше тишина: понять, идёт бот
+    # или стоит, было нельзя.
+    TRAVEL_LOG_EVERY = 5.0
+    # Дальше этого расстояния идём delta-переходом, ближе — шагом.
+    DELTA_MIN_DISTANCE = 40.0
 
     def __init__(self, bot_instance):
         super().__init__(bot_instance)
@@ -73,11 +79,103 @@ class FarmTask(BaseTask):
             time.sleep(0.5)
         return False
 
+    def _coords(self, pos=None):
+        """Строка координат для лога: «1652.7, 1301.0, 12.1»."""
+        pos = self._position() if pos is None else pos
+        if not pos or len(pos) < 3:
+            return 'координат нет'
+        return f'{float(pos[0]):.1f}, {float(pos[1]):.1f}, {float(pos[2]):.1f}'
+
+    def _travel_delta(self, target, distance, log):
+        """Переход delta-методом. Возвращает True, если дошли.
+
+        Тот же движок, что у качки и выхода с вокзала: пачка коротких
+        прирощений по OnFootSync, шаг = скорость * интервал. На 1.2 км
+        обычный MoveToCoord идёт минутами и молчит в логе, а delta идёт
+        ровно и докладывает прогресс.
+        """
+        from logic.delta_teleport import DeltaTeleport, SAFE_SPEED, step_for_speed
+
+        api = getattr(self.bot, 'api', None)
+        session = self.session
+        if api is None or not hasattr(api, '_delta_sync_sender'):
+            return False
+
+        log(f'[ФЕРМА] Иду delta-переходом: {distance:.0f} м, '
+            f'{self._coords()} -> {target[0]:.1f}, {target[1]:.1f}, {target[2]:.1f}')
+
+        started = time.monotonic()
+        last_log = [started]
+
+        def on_progress(info):
+            now = time.monotonic()
+            if now - last_log[0] < self.TRAVEL_LOG_EVERY:
+                return
+            last_log[0] = now
+            elapsed = max(0.001, now - started)
+            speed = info['travelled'] / elapsed
+            log(f"[ФЕРМА] В пути (delta): {self._coords(info['position'])} · "
+                f'осталось {info["remaining"]:.0f} м · {speed:.1f} м/с')
+
+        engine = DeltaTeleport(
+            session.players.bot,
+            api._delta_sync_sender,
+            step=step_for_speed(SAFE_SPEED, 0.02),
+            interval=0.02,
+            velocity_mode='consistent',
+            jitter=0.12,
+            settle_packets=1,
+            abort_check=lambda: (not self.running) or (not session.connected),
+            on_progress=on_progress,
+        )
+        was_enabled = bool(getattr(session.sync, 'enabled', False))
+        if was_enabled:
+            session.sync.stop()
+        try:
+            result = engine.run(tuple(float(v) for v in target))
+        except Exception as exc:
+            log(f'[ФЕРМА] delta-переход упал: {type(exc).__name__}: {exc}')
+            return False
+        finally:
+            if was_enabled and session.connected:
+                session.sync.start()
+
+        status = result.get('status')
+        if status in ('ok', 'already_there'):
+            log(f"[ФЕРМА] На месте (delta): {self._coords()} · "
+                f"{result.get('distance', 0):.0f} м за "
+                f"{result.get('elapsed', 0):.0f} с")
+            return True
+        log(f"[ФЕРМА] delta не дошла ({status}/{result.get('reason')}), "
+            f"осталось {self._distance_to(target):.0f} м — иду шагом")
+        return False
+
+    def _distance_to(self, target):
+        pos = self._position()
+        if not pos:
+            return float('inf')
+        try:
+            return math.dist(pos, target)
+        except Exception:
+            return float('inf')
+
     def _travel(self, bot, target):
+        target = tuple(float(v) for v in target)
+        log = self.bot.add_log
+        distance = self._distance_to(target)
+        if distance <= 3.0:
+            log(f'[ФЕРМА] Уже на точке {self._coords(target)}')
+            return
+        if distance >= self.DELTA_MIN_DISTANCE and self._travel_delta(target, distance, log):
+            return
+
         movement_id = None
         started = time.monotonic()
-        best = float('inf')
+        best = distance
         last_progress = started
+        last_log = started
+        log(f'[ФЕРМА] Иду шагом: {distance:.0f} м, '
+            f'{self._coords()} -> {target[0]:.1f}, {target[1]:.1f}, {target[2]:.1f}')
 
         def restart_movement():
             nonlocal movement_id, last_progress
@@ -90,6 +188,7 @@ class FarmTask(BaseTask):
                                                completion_distance=2.0,
                                                stop_on_dialog=True)
             last_progress = time.monotonic()
+            log(f'[ФЕРМА] Движение переотправлено, сейчас {self._coords()}')
 
         try:
             while self.running and self.session.connected:
@@ -99,18 +198,25 @@ class FarmTask(BaseTask):
                     continue
                 distance = math.dist(pos, target)
                 if distance <= 3.0:
+                    log(f'[ФЕРМА] На месте (шаг): {self._coords()} · '
+                        f'за {time.monotonic() - started:.0f} с')
                     return
                 # Прошли хотя бы полметра — считаем, что движение живое.
                 if distance < best - 0.5:
                     best = distance
                     last_progress = time.monotonic()
+                now = time.monotonic()
+                if now - last_log >= self.TRAVEL_LOG_EVERY:
+                    last_log = now
+                    log(f'[ФЕРМА] В пути (шаг): {self._coords()} · '
+                        f'осталось {distance:.0f} м')
                 if (movement_id is None
-                        or time.monotonic() - last_progress > self.TRAVEL_STUCK):
+                        or now - last_progress > self.TRAVEL_STUCK):
                     # Телепорт на вокзал или сброс движения сервером
                     # оставляет нас стоять с живым id. Повторяем команду.
                     restart_movement()
                     best = distance
-                if time.monotonic() - started > 600:
+                if now - started > 600:
                     raise RuntimeError('не удалось добраться до точки за 10 минут')
                 time.sleep(0.5)
             raise RuntimeError('задача остановлена или соединение разорвано')
