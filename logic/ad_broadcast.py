@@ -55,6 +55,7 @@
 from __future__ import annotations
 
 import random
+import re
 import threading
 import time
 
@@ -65,6 +66,10 @@ from logic.npc_dialog import clean
 from logic.spawn import is_spawned_position
 
 TASK_KEY = "ad"
+
+# Всплывашка, которую клиент показывает перед меню отмены обучения. Именно
+# её кнопку жмут, чтобы меню открылось.
+_TUTORIAL_NOTICE = re.compile(r"цель\s+изменен|прогресс\s+сохран")
 
 
 def _as_int(value, fallback: int) -> int:
@@ -87,9 +92,11 @@ TUTORIAL_MENU_INDEX = 1
 
 # Паузы — измеренные расстояния в записи, а не выдуманные числа.
 CINEMATIC_DELAY = (5.0, 6.5)     # 6.68 -> 12.71
-NOTICE_PRESS_DELAY = (2.8, 3.6)  # 12.73 -> 15.99, всплывашка -> нажатие
-NOTICE_PRESS_GAP = (3.2, 3.8)    # 15.99 -> 19.47, второе нажатие
-MENU_OPEN_DELAY = (1.8, 2.2)     # 19.47 -> 21.42, нажатие -> пункт меню
+NOTICE_PRESS_DELAY = (2.9, 3.7)  # 12.73 -> 15.99, всплывашка -> нажатие
+MENU_OPEN_DELAY = (5.0, 5.9)     # 15.99 -> 21.42, нажатие -> пункт меню
+# Запасной путь: если всплывашку не поймали, но цель обучения видна —
+# вся цепочка целиком укладывается в это окно (12.73 -> 21.42).
+SKIP_DELAY = (8.0, 9.5)
 CALL_DELAY = (1.9, 2.2)          # как у звонков в сюжетке
 
 # Поля ответа на всплывашку, если саму всплывашку не поймали. -1 и 0 —
@@ -104,6 +111,9 @@ SKIP_RETRY = 12.0
 SKIP_TRIES = 6
 # Две попытки подряд в одну секунду — это не повтор, а дубль.
 SKIP_MIN_GAP = 3.0
+# Всплывашка и цель обучения приходят одним пакетом, и обе ставят цепочку
+# в очередь. Второй заход в это окно — это дубль, а не повтор.
+CHAIN_GAP = 10.0
 
 
 class AdBroadcastTask(BaseTask):
@@ -129,13 +139,14 @@ class AdBroadcastTask(BaseTask):
     # в тестах ждать восемь секунд нечего.
     CINEMATIC_DELAY = CINEMATIC_DELAY
     NOTICE_PRESS_DELAY = NOTICE_PRESS_DELAY
-    NOTICE_PRESS_GAP = NOTICE_PRESS_GAP
     MENU_OPEN_DELAY = MENU_OPEN_DELAY
+    SKIP_DELAY = SKIP_DELAY
     CALL_DELAY = CALL_DELAY
     FIRST_SKIP_DELAY = FIRST_SKIP_DELAY
     SKIP_RETRY = SKIP_RETRY
     SKIP_TRIES = SKIP_TRIES
     SKIP_MIN_GAP = SKIP_MIN_GAP
+    CHAIN_GAP = CHAIN_GAP
     # Пункт клиентского меню обучения.
     TUTORIAL_MENU_ITEM = TUTORIAL_MENU_ITEM
     TUTORIAL_MENU_INDEX = TUTORIAL_MENU_INDEX
@@ -163,6 +174,7 @@ class AdBroadcastTask(BaseTask):
         self._skip_at = 0.0
         self._skip_tries = 0
         self._presses = 0
+        self._chain_at = 0.0
         self._notice = NOTICE_DEFAULT
         self._retry_started = False
 
@@ -267,13 +279,22 @@ class AdBroadcastTask(BaseTask):
                     self._tutorial_at = time.monotonic()
                     self._tutorial_seen = True
                     self._say(f"цель обучения «{goal}» — отменяю прохождение")
-                    self._later(random.uniform(*self.NOTICE_PRESS_DELAY), self._skip_chain)
+                    self._later(random.uniform(*self.SKIP_DELAY), self._skip_chain)
                     return
             if interface_id == NOTIFICATION_IID and data.get("o") == 1:
                 # Всплывашку запоминаем: ответ на неё должен повторить её
                 # же s и b. Без этого поля уходят наугад.
                 self._notice = (_as_int(data.get("s"), NOTICE_DEFAULT[0]),
                                 _as_int(data.get("b"), NOTICE_DEFAULT[1]))
+                # Всплывашка «Цель изменена» — это и есть та кнопка, после
+                # которой открывается меню обучения. Ждём её, а не таймер
+                # от спавна: нажатие раньше всплывашки уходит в пустоту.
+                text = clean(data.get("i"))
+                if text and _TUTORIAL_NOTICE.search(text.casefold()):
+                    self._tutorial_at = time.monotonic()
+                    self._tutorial_seen = True
+                    self._say(f"всплывашка «{text}» — жму кнопку и отменяю прохождение")
+                    self._later(random.uniform(*self.NOTICE_PRESS_DELAY), self._skip_chain)
                 return
             if interface_id == CALL_IID and data.get("b"):
                 self._tutorial_seen = True
@@ -303,9 +324,9 @@ class AdBroadcastTask(BaseTask):
     def _press_notification(self) -> bool:
         """Нажать кнопку всплывашки — без этого меню обучения не откроется.
 
-        В записи кнопку жмут дважды (15.99 и 19.47) и только потом выбирают
-        пункт (21.42). Поля s и b повторяют всплывашку: сервер сверяет их с
-        тем, что показывал.
+        В записи кнопку жмут один раз (15.99) и через 5.4 с выбирают пункт
+        (21.42). Поля s и b повторяют всплывашку: сервер сверяет их с тем,
+        что показывал.
         """
         with self._lock:
             if not self._active():
@@ -318,18 +339,19 @@ class AdBroadcastTask(BaseTask):
         return ok
 
     def _skip_chain(self) -> bool:
-        """Кнопка всплывашки -> пауза -> кнопка снова -> меню -> пункт.
+        """Кнопка всплывашки -> пауза -> пункт меню.
 
-        Порядок снят с клиента: пока всплывашку не нажали, меню
-        «Прекратить прохождение» не появляется, и пункт уходит в пустоту.
+        Порядок снят с клиента: пока всплывашку «Цель изменена» не нажали,
+        меню с пунктом «Прекратить прохождение» не открывается, и пункт,
+        отправленный вслепую, сервер игнорирует.
         """
         if not self._active():
             return False
-        self._press_notification()
-        if self._stop_event.wait(random.uniform(*self.NOTICE_PRESS_GAP)):
-            return False
-        if not self._active():
-            return False
+        with self._lock:
+            now = time.monotonic()
+            if self._chain_at and now - self._chain_at < self.CHAIN_GAP:
+                return False
+            self._chain_at = now
         self._press_notification()
         if self._stop_event.wait(random.uniform(*self.MENU_OPEN_DELAY)):
             return False

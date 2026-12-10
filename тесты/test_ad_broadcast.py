@@ -217,6 +217,9 @@ class TutorialInterfaceTests(unittest.TestCase):
         task._later = lambda delay, fn, note="": fn()
         task._stop_event = mock.Mock(wait=lambda timeout=None: False)
         task.SKIP_MIN_GAP = 0.0
+        # Защита от дублей проверяется отдельным тестом; здесь она только
+        # мешала бы: тесты не растянуты во времени.
+        task.CHAIN_GAP = 0.0
         return bot, task
 
     @staticmethod
@@ -240,15 +243,28 @@ class TutorialInterfaceTests(unittest.TestCase):
             bot.api.json,
             [
                 (13, {"c": 13, "t": 1, "s": -1, "b": 0}),
-                (13, {"c": 13, "t": 1, "s": -1, "b": 0}),
                 (10, {"r": 1, "i": "2. Прекратить прохождение", "l": 1}),
             ],
         )
 
+    def test_notification_and_goal_do_not_double_press(self):
+        """Всплывашка и цель приходят одним пакетом — нажатие одно."""
+        bot, task = self._task()
+        task.CHAIN_GAP = 10.0
+        task.on_receive_json(13, {"o": 1, "t": 3, "i": "Цель изменена", "s": -1, "b": 0})
+        task.on_receive_json(39, {"o": 1, "t": 4, "mq": "Подойти к дяде Славе"})
+        self.assertEqual([iid for iid, _ in bot.api.json], [13, 10])
+
+    def test_notification_press_precedes_the_menu(self):
+        """Порядок как в записи: всплывашка, пауза, пункт меню."""
+        bot, task = self._task()
+        task.on_receive_json(13, {"o": 1, "t": 3, "i": "Цель изменена", "s": -1, "b": 0})
+        self.assertEqual([iid for iid, _ in bot.api.json], [13, 10])
+
     def test_notification_answer_repeats_its_own_fields(self):
         """s и b в ответе — из самой всплывашки, а не наугад."""
         bot, task = self._task()
-        task.on_receive_json(13, {"o": 1, "t": 3, "i": "Цель изменена", "s": 7, "b": 2})
+        task.on_receive_json(13, {"o": 1, "t": 3, "i": "Пришла зима!", "s": 7, "b": 2})
         task._press_notification()
         self.assertEqual(bot.api.json, [(13, {"c": 13, "t": 1, "s": 7, "b": 2})])
 
@@ -260,11 +276,18 @@ class TutorialInterfaceTests(unittest.TestCase):
         task.on_receive_json(13, {"o": 1, "t": 3, "s": None, "b": "нет"})
         self.assertEqual(task._notice, (-1, 0))
 
-    def test_menu_is_picked_only_after_the_presses(self):
+    def test_chain_is_not_repeated_inside_the_window(self):
+        """Всплывашка и цель приходят вместе — второй заход не нужен."""
+        bot, task = self._task()
+        task.CHAIN_GAP = 10.0
+        task._skip_chain()
+        task._skip_chain()
+        self.assertEqual([iid for iid, _ in bot.api.json], [13, 10])
+
+    def test_menu_is_picked_only_after_the_press(self):
         bot, task = self._task()
         task._skip_chain()
-        kinds = [iid for iid, _ in bot.api.json]
-        self.assertEqual(kinds, [13, 13, 10])
+        self.assertEqual([iid for iid, _ in bot.api.json], [13, 10])
 
     def test_packet_matches_the_capture(self):
         """Пункт уходит с номером и индексом: без них сервер его не понимает."""
@@ -320,13 +343,13 @@ class TutorialInterfaceTests(unittest.TestCase):
         task.on_receive_json(76, {"o": 1, "ur": "cinematic_intro-S8_2026"})
         task.on_receive_json(39, {"mq": "Подойти к дяде Славе"})
         self.assertEqual(
-            [iid for iid, _ in bot.api.json], [76, 13, 13, 10, 76, 13, 13, 10])
+            [iid for iid, _ in bot.api.json], [76, 13, 10, 76, 13, 10])
 
     def test_first_skip_fires_without_markers(self):
         """Свежий аккаунт в обучении, даже если маркеры не распознали."""
         bot, task = self._task()
         task._first_skip()
-        self.assertEqual([iid for iid, _ in bot.api.json], [13, 13, 10])
+        self.assertEqual([iid for iid, _ in bot.api.json], [13, 10])
 
     def test_first_skip_does_not_repeat_a_sent_one(self):
         bot, task = self._task()
