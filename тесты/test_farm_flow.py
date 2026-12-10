@@ -255,6 +255,43 @@ class FarmMenuFlowTests(unittest.TestCase):
         self.assertIn(1, keys_pressed, "ALT должен нажиматься вместе с подбором")
         self.assertIn(0, keys_pressed, "ALT должен отпускаться")
 
+    def test_pickup_five_meters_away_is_approached_first(self):
+        """Подбор с пяти метров меню не открывает — сначала подойти."""
+        picked = []
+
+        class Api(FakeApi):
+            def __init__(self, pos):
+                super().__init__(pos)
+                self.moves = []
+            def MoveToCoord(self, *args, **kwargs):
+                self.moves.append(args)
+                self.pos = tuple(float(v) for v in args[:3])
+
+        bot = FakeBot(pickups={2048: {"x": 1646.0, "y": 1297.1, "z": 12.1}})
+        bot.api = Api((1641.672, 1297.149, 12.140))
+        runner, _ = make_runner(bot)
+        runner.pickup = lambda b, pid: picked.append(pid) or True
+        runner.start()
+        runner.step()  # to_farm -> to_npc
+        runner.step()  # to_npc -> wait_menu
+        runner.step()  # видит пикап в 4.3 м -> идёт к нему
+        self.assertEqual(picked, [], "подбирать с четырёх метров нельзя")
+        self.assertTrue(bot.api.moves, "не пошёл к пикапу")
+        self.assertAlmostEqual(bot.api.moves[-1][0], 1646.0)
+        runner.step()  # подошёл вплотную -> подбор
+        self.assertEqual(picked, [2048])
+
+    def test_pickup_at_reach_is_taken_immediately(self):
+        picked = []
+        bot = FakeBot(pickups={2048: {"x": 1641.3, "y": 1296.9, "z": 12.1}})
+        runner, _ = make_runner(bot)
+        runner.pickup = lambda b, pid: picked.append(pid) or True
+        runner.start()
+        runner.step()
+        runner.step()
+        runner.step()
+        self.assertEqual(picked, [2048])
+
 
 class FarmCaptchaTests(unittest.TestCase):
     def _runner_at_captcha(self):

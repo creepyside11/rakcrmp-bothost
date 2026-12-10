@@ -57,6 +57,9 @@ MINIGAME_TARGET_KG = 5.0
 # Сколько ждать меню после подбора пикапа и сколько всего попыток подбора.
 MENU_WAIT = 6.0
 MENU_POKES = 8
+# На каком расстоянии сервер засчитывает подбор пикапа. С пяти метров
+# SendPickup уходит в пустоту, поэтому бот сначала подходит вплотную.
+PICKUP_APPROACH = 1.6
 # Окно ожидания капчи: сервер присылает её на 100-300мс позже ответа на
 # "Выбор работы". Без окна бот уходил на работу, не пройдя проверку.
 CAPTCHA_WAIT = 10.0
@@ -365,6 +368,7 @@ class FarmRunner:
         self.dialog = None
         self.challenge = None
         self._start_sent = False
+        self._pickup_move = None
 
     # ---- шаги --------------------------------------------------------
 
@@ -436,8 +440,13 @@ class FarmRunner:
         self._menu_deadline = time.time() + MENU_DEADLINE
         return note
 
-    def _nearest_pickup(self, radius=6.0):
-        """Ближайший пикап — по нему сервер открывает меню НПС."""
+    def _nearest_pickup(self, radius=8.0):
+        """Ближайший пикап и его координаты.
+
+        Радиус поиска шире радиуса взаимодействия: бот может стоять в
+        пяти метрах от пикапа, видеть его в стриме и «подбирать» без
+        эффекта — сервер открывает меню только вплотную.
+        """
         try:
             picks = self.bot.session.stream.get_all_pickups() or {}
         except Exception as exc:
@@ -447,12 +456,32 @@ class FarmRunner:
         best = None
         for pid, pk in picks.items():
             try:
-                d = math.dist((pk["x"], pk["y"], pk["z"]), pos)
+                coords = (float(pk["x"]), float(pk["y"]), float(pk["z"]))
+                d = math.dist(coords, pos)
             except Exception:
                 continue
             if d <= radius and (best is None or d < best[0]):
-                best = (d, pid)
+                best = (d, pid, coords)
         return best
+
+    def _approach_pickup(self, pid, coords, dist):
+        """Подойти к пикапу. Подбор с пяти метров меню не открывает."""
+        now = time.time()
+        last = getattr(self, "_pickup_move", None)
+        if last and last[0] == pid and now - last[1] < 3.0:
+            return
+        self._pickup_move = (pid, now)
+        try:
+            self.bot.api.MoveToCoord(
+                *coords, mode="walk", completion_distance=0.5,
+                stop_on_dialog=True)
+            self.log(
+                f"[farm] подхожу к пикапу #{pid}: "
+                f"{coords[0]:.1f}, {coords[1]:.1f}, {coords[2]:.1f} · было {dist:.1f} м")
+        except Exception as exc:
+            # API не умеет — не запираем цикл, пробуем подобрать как есть.
+            self.log(f"[farm] не смог пойти к пикапу #{pid}: {exc!r}")
+            self._pickup_move = None
 
     def _step_wait_menu(self):
         entry = self._peek_menu(MENU_START_WORK, MENU_START_WORK_ALT)
@@ -460,6 +489,7 @@ class FarmRunner:
             # НЕ забираем: меню нужно следующему шагу, чтобы ответить.
             self._poked = False
             self._pokes = 0
+            self._pickup_move = None
             self.state = S_PICK_START
             return f"меню открылось, пунктов {len(entry['items'])}"
 
@@ -468,16 +498,25 @@ class FarmRunner:
             self._retry_at = time.time() + 5.0
             return "меню не пришло за отведённое время"
 
+        found = self._nearest_pickup()
+        if found is None:
+            if self._pokes >= MENU_POKES:
+                self.state = S_RETRY
+                self._retry_at = time.time() + 10.0
+                return f"рядом нет пикапа за {MENU_POKES} попыток"
+            self._pokes += 1
+            return f"рядом нет пикапа (попытка {self._pokes}/{MENU_POKES})"
+
+        dist, pid, coords = found
+        if dist > PICKUP_APPROACH:
+            self._approach_pickup(pid, coords, dist)
+            return f"подхожу к пикапу #{pid}, осталось {dist:.1f} м"
+
         if self._pokes >= MENU_POKES:
             self.state = S_RETRY
             self._retry_at = time.time() + 10.0
             return f"меню не пришло за {MENU_POKES} попыток подбора пикапа"
-
         self._pokes += 1
-        found = self._nearest_pickup()
-        if found is None:
-            return f"рядом нет пикапа (попытка {self._pokes}/{MENU_POKES})"
-        dist, pid = found
         ok = self.pickup(self.bot, pid)
         return f"подобрал пикап #{pid} ({dist:.1f}м) -> {ok}, попытка {self._pokes}/{MENU_POKES}"
 
