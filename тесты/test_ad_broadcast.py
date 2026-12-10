@@ -213,23 +213,58 @@ class TutorialInterfaceTests(unittest.TestCase):
         task = AdBroadcastTask(bot)
         task.running = True
         # Отложенные действия выполняем сразу: проверяем содержимое
-        # пакетов, а не таймеры.
+        # пакетов, а не таймеры. Паузы внутри цепочки тоже не ждём.
         task._later = lambda delay, fn, note="": fn()
+        task._stop_event = mock.Mock(wait=lambda timeout=None: False)
         task.SKIP_MIN_GAP = 0.0
         return bot, task
+
+    @staticmethod
+    def _kinds(api):
+        return [(iid, payload) for iid, payload in api.json]
 
     def test_cinematic_is_closed(self):
         bot, task = self._task()
         task.on_receive_json(76, {"o": 1, "ur": "Cin_FTUE-1"})
         self.assertEqual(bot.api.json, [(76, {"t": 1})])
 
-    def test_tutorial_goal_cancels_the_quest(self):
+    def test_tutorial_goal_presses_then_cancels(self):
+        """Сначала кнопка всплывашки, только потом пункт меню.
+
+        Пока всплывашку не нажали, меню «Прекратить прохождение» не
+        открывается, и пункт уходит в пустоту.
+        """
         bot, task = self._task()
         task.on_receive_json(39, {"o": 1, "t": 4, "mq": "Подойти к дяде Славе"})
         self.assertEqual(
             bot.api.json,
-            [(10, {"r": 1, "i": "2. Прекратить прохождение", "l": 1})],
+            [
+                (13, {"c": 13, "t": 1, "s": -1, "b": 0}),
+                (13, {"c": 13, "t": 1, "s": -1, "b": 0}),
+                (10, {"r": 1, "i": "2. Прекратить прохождение", "l": 1}),
+            ],
         )
+
+    def test_notification_answer_repeats_its_own_fields(self):
+        """s и b в ответе — из самой всплывашки, а не наугад."""
+        bot, task = self._task()
+        task.on_receive_json(13, {"o": 1, "t": 3, "i": "Цель изменена", "s": 7, "b": 2})
+        task._press_notification()
+        self.assertEqual(bot.api.json, [(13, {"c": 13, "t": 1, "s": 7, "b": 2})])
+
+    def test_notification_fields_survive_garbage(self):
+        """В JSON вместо числа бывает строка и null — падать нельзя."""
+        bot, task = self._task()
+        task.on_receive_json(13, {"o": 1, "t": 3, "s": "7", "b": None})
+        self.assertEqual(task._notice, (7, 0))
+        task.on_receive_json(13, {"o": 1, "t": 3, "s": None, "b": "нет"})
+        self.assertEqual(task._notice, (-1, 0))
+
+    def test_menu_is_picked_only_after_the_presses(self):
+        bot, task = self._task()
+        task._skip_chain()
+        kinds = [iid for iid, _ in bot.api.json]
+        self.assertEqual(kinds, [13, 13, 10])
 
     def test_packet_matches_the_capture(self):
         """Пункт уходит с номером и индексом: без них сервер его не понимает."""
@@ -272,6 +307,7 @@ class TutorialInterfaceTests(unittest.TestCase):
         bot = FakeBot()
         task = AdBroadcastTask(bot)
         task._later = lambda delay, fn, note="": fn()
+        task._stop_event = mock.Mock(wait=lambda timeout=None: False)
         task.on_receive_json(39, {"mq": "Подойти к дяде Славе"})
         task._send_skip()
         self.assertEqual(bot.api.json, [])
@@ -283,22 +319,20 @@ class TutorialInterfaceTests(unittest.TestCase):
         task.on_receive_json(39, {"mq": "Подойти к дяде Славе"})
         task.on_receive_json(76, {"o": 1, "ur": "cinematic_intro-S8_2026"})
         task.on_receive_json(39, {"mq": "Подойти к дяде Славе"})
-        self.assertEqual([iid for iid, _ in bot.api.json], [76, 10, 76, 10])
+        self.assertEqual(
+            [iid for iid, _ in bot.api.json], [76, 13, 13, 10, 76, 13, 13, 10])
 
     def test_first_skip_fires_without_markers(self):
         """Свежий аккаунт в обучении, даже если маркеры не распознали."""
         bot, task = self._task()
         task._first_skip()
-        self.assertEqual(
-            bot.api.json,
-            [(10, {"r": 1, "i": "2. Прекратить прохождение", "l": 1})],
-        )
+        self.assertEqual([iid for iid, _ in bot.api.json], [13, 13, 10])
 
     def test_first_skip_does_not_repeat_a_sent_one(self):
         bot, task = self._task()
         task._send_skip()
         task._first_skip()
-        self.assertEqual(len(bot.api.json), 1)
+        self.assertEqual([iid for iid, _ in bot.api.json], [10])
 
     def test_first_skip_waits_when_marker_already_seen(self):
         """Маркер обучения есть — скип пойдёт по своему таймингу, не дублем."""
@@ -347,8 +381,11 @@ class LoopTests(unittest.TestCase):
         bot.manager = types.SimpleNamespace(settings=settings)
         task = AdBroadcastTask(bot)
         task.running = True
-        # Паузы не ждём: проверяем порядок, а не таймеры.
+        # Паузы не ждём: проверяем порядок, а не таймеры. Скип обучения
+        # здесь не проверяется — его цепочка идёт своим тестом, и живой
+        # поток на 4 секунды только мешал бы.
         task._sleep = lambda seconds: False
+        task._later = lambda delay, fn, note="": None
         task._last_dialog_at = time.monotonic() - 60
         return bot, task
 

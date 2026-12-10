@@ -66,10 +66,19 @@ from logic.spawn import is_spawned_position
 
 TASK_KEY = "ad"
 
+
+def _as_int(value, fallback: int) -> int:
+    """Число из поля интерфейса. В JSON там бывает строка, а бывает ничего."""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return int(fallback)
+
 # --- интерфейсы обучения -------------------------------------------------
-CINEMATIC_IID = 76   # интро-кинематик; закрывается {"t": 1}
-QUEST_IID = 39       # панель цели квеста, текст в "mq"
-CALL_IID = 65        # всплывашка с кнопкой; ответ {"t": 2, "b": 1}
+CINEMATIC_IID = 76      # интро-кинематик; закрывается {"t": 1}
+QUEST_IID = 39          # панель цели квеста, текст в "mq"
+NOTIFICATION_IID = 13   # всплывашка с кнопкой; ответ {"c":13,"t":1,"s":..,"b":..}
+CALL_IID = 65           # звонок; ответ {"t": 2, "b": 1}
 
 # Пункт клиентского меню обучения. Сервер сверяет текст пункта, поэтому
 # уходит ровно та строка, что была у живого клиента, — вместе с номером.
@@ -77,9 +86,15 @@ TUTORIAL_MENU_ITEM = "2. Прекратить прохождение"
 TUTORIAL_MENU_INDEX = 1
 
 # Паузы — измеренные расстояния в записи, а не выдуманные числа.
-CINEMATIC_DELAY = (5.0, 6.5)   # 6.68 -> 12.71
-SKIP_DELAY = (8.0, 9.5)        # 12.73 -> 21.42
-CALL_DELAY = (1.9, 2.2)        # как у звонков в сюжетке
+CINEMATIC_DELAY = (5.0, 6.5)     # 6.68 -> 12.71
+NOTICE_PRESS_DELAY = (2.8, 3.6)  # 12.73 -> 15.99, всплывашка -> нажатие
+NOTICE_PRESS_GAP = (3.2, 3.8)    # 15.99 -> 19.47, второе нажатие
+MENU_OPEN_DELAY = (1.8, 2.2)     # 19.47 -> 21.42, нажатие -> пункт меню
+CALL_DELAY = (1.9, 2.2)          # как у звонков в сюжетке
+
+# Поля ответа на всплывашку, если саму всплывашку не поймали. -1 и 0 —
+# ровно то, что уходило в записи: {"c":13,"t":1,"s":-1,"b":0}.
+NOTICE_DEFAULT = (-1, 0)
 
 # Пункт меню без маркеров обучения: свежий аккаунт почти всегда в
 # обучении, и ждать его окон бессмысленно.
@@ -113,7 +128,9 @@ class AdBroadcastTask(BaseTask):
     # Тайминги скипа. Те же числа, что в записи, но переопределяемые:
     # в тестах ждать восемь секунд нечего.
     CINEMATIC_DELAY = CINEMATIC_DELAY
-    SKIP_DELAY = SKIP_DELAY
+    NOTICE_PRESS_DELAY = NOTICE_PRESS_DELAY
+    NOTICE_PRESS_GAP = NOTICE_PRESS_GAP
+    MENU_OPEN_DELAY = MENU_OPEN_DELAY
     CALL_DELAY = CALL_DELAY
     FIRST_SKIP_DELAY = FIRST_SKIP_DELAY
     SKIP_RETRY = SKIP_RETRY
@@ -122,6 +139,7 @@ class AdBroadcastTask(BaseTask):
     # Пункт клиентского меню обучения.
     TUTORIAL_MENU_ITEM = TUTORIAL_MENU_ITEM
     TUTORIAL_MENU_INDEX = TUTORIAL_MENU_INDEX
+    NOTICE_DEFAULT = NOTICE_DEFAULT
 
     def __init__(self, bot_instance):
         super().__init__(bot_instance)
@@ -144,6 +162,8 @@ class AdBroadcastTask(BaseTask):
         self._tutorial_seen = False
         self._skip_at = 0.0
         self._skip_tries = 0
+        self._presses = 0
+        self._notice = NOTICE_DEFAULT
         self._retry_started = False
 
     # --- состояние ----------------------------------------------------
@@ -169,6 +189,7 @@ class AdBroadcastTask(BaseTask):
                 "phase": self._phase,
                 "skipped": self._skipped,
                 "tries": self._skip_tries,
+                "presses": self._presses,
                 "sent": self._sent,
                 "players": self._players,
                 "next_in": max(0.0, round(self._next_at - time.time(), 1)),
@@ -246,8 +267,14 @@ class AdBroadcastTask(BaseTask):
                     self._tutorial_at = time.monotonic()
                     self._tutorial_seen = True
                     self._say(f"цель обучения «{goal}» — отменяю прохождение")
-                    self._later(random.uniform(*self.SKIP_DELAY), self._send_skip)
+                    self._later(random.uniform(*self.NOTICE_PRESS_DELAY), self._skip_chain)
                     return
+            if interface_id == NOTIFICATION_IID and data.get("o") == 1:
+                # Всплывашку запоминаем: ответ на неё должен повторить её
+                # же s и b. Без этого поля уходят наугад.
+                self._notice = (_as_int(data.get("s"), NOTICE_DEFAULT[0]),
+                                _as_int(data.get("b"), NOTICE_DEFAULT[1]))
+                return
             if interface_id == CALL_IID and data.get("b"):
                 self._tutorial_seen = True
                 self._later(random.uniform(*self.CALL_DELAY), self._press_call)
@@ -272,6 +299,41 @@ class AdBroadcastTask(BaseTask):
 
     def _press_call(self) -> bool:
         return self._json(CALL_IID, {"t": 2, "b": 1})
+
+    def _press_notification(self) -> bool:
+        """Нажать кнопку всплывашки — без этого меню обучения не откроется.
+
+        В записи кнопку жмут дважды (15.99 и 19.47) и только потом выбирают
+        пункт (21.42). Поля s и b повторяют всплывашку: сервер сверяет их с
+        тем, что показывал.
+        """
+        with self._lock:
+            if not self._active():
+                return False
+            s, b = self._notice or NOTICE_DEFAULT
+            self._presses += 1
+        ok = self._json(NOTIFICATION_IID, {"c": 13, "t": 1, "s": int(s), "b": int(b)})
+        if ok:
+            self._say(f"нажал кнопку всплывашки (s={s}, b={b})")
+        return ok
+
+    def _skip_chain(self) -> bool:
+        """Кнопка всплывашки -> пауза -> кнопка снова -> меню -> пункт.
+
+        Порядок снят с клиента: пока всплывашку не нажали, меню
+        «Прекратить прохождение» не появляется, и пункт уходит в пустоту.
+        """
+        if not self._active():
+            return False
+        self._press_notification()
+        if self._stop_event.wait(random.uniform(*self.NOTICE_PRESS_GAP)):
+            return False
+        if not self._active():
+            return False
+        self._press_notification()
+        if self._stop_event.wait(random.uniform(*self.MENU_OPEN_DELAY)):
+            return False
+        return self._send_skip()
 
     def _send_skip(self) -> bool:
         """Отменить прохождение обучения — пакет как у живого клиента.
@@ -449,7 +511,7 @@ class AdBroadcastTask(BaseTask):
         with self._lock:
             if self._skip_tries or self._tutorial_seen:
                 return
-        self._send_skip()
+        self._skip_chain()
 
     def _skip_retry_loop(self) -> None:
         """Пока игроков нет — повторяем отмену прохождения."""
@@ -462,7 +524,7 @@ class AdBroadcastTask(BaseTask):
             with self._lock:
                 if self._players:
                     return
-            self._send_skip()
+            self._skip_chain()
 
     def _start_retry(self) -> None:
         with self._lock:
