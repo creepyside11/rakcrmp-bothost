@@ -85,6 +85,10 @@ class Settings:
             "captcha_ai_base_url": "",
             "captcha_ai_api_key": "",
             "captcha_ai_model": "",
+            # Ручной ввод капчи в Telegram: "off" | "fallback" | "always".
+            # fallback — ИИ пробует сам, при ошибке (503/лимит/пустой ответ)
+            # картинка уходит в чат и человек пишет ответ сообщением.
+            "captcha_manual": "off",
         }
         self.load()
 
@@ -105,7 +109,8 @@ class Settings:
             for key in ("base_password", "default_task", "batch_limit",
                         "replace_proxy", "captcha_ai_enabled",
                         "captcha_ai_media", "captcha_ai_base_url",
-                        "captcha_ai_api_key", "captcha_ai_model"):
+                        "captcha_ai_api_key", "captcha_ai_model",
+                        "captcha_manual"):
                 if key in data:
                     self._data[key] = data[key]
 
@@ -244,12 +249,29 @@ class Settings:
             self._data["captcha_ai_model"] = value
         self.save()
 
+    @property
+    def captcha_manual(self) -> str:
+        """Режим ручного ввода: off, fallback или always."""
+        with self._lock:
+            value = str(self._data.get("captcha_manual") or "off").strip().lower()
+        return value if value in ("off", "fallback", "always") else "off"
+
+    @captcha_manual.setter
+    def captcha_manual(self, value) -> None:
+        value = str(value or "off").strip().lower()
+        if value not in ("off", "fallback", "always"):
+            raise ValueError("Режим ручного ввода: off, fallback или always")
+        with self._lock:
+            self._data["captcha_manual"] = value
+        self.save()
+
     def captcha_ai_public(self) -> dict:
         """Настройки капчи для интерфейсов. Ключ наружу не отдаётся."""
         key = self.captcha_ai_api_key
         return {
             "enabled": self.captcha_ai_enabled,
             "media": self.captcha_ai_media,
+            "manual": self.captcha_manual,
             "base_url": self.captcha_ai_base_url,
             "model": self.captcha_ai_model,
             "has_key": bool(key),

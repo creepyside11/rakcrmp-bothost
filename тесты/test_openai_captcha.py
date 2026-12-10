@@ -74,6 +74,45 @@ class VisionTests(unittest.TestCase):
         self.assertNotIn('private-test-key',str(self.logs))
         self.assertIn('401',str(self.logs))
 
+    def test_503_is_retried_then_succeeds(self):
+        """503 — провайдер лежит, а не ключ: короткий повтор спасает круг."""
+        responses = [503, 200]
+
+        def handle(req):
+            status = responses.pop(0)
+            if status == 200:
+                return httpx.Response(200, json=self.response)
+            return httpx.Response(status, json={'error': {'message': 'server overloaded'}})
+
+        def factory(**kwargs):
+            return OpenAI(**kwargs, http_client=httpx.Client(transport=httpx.MockTransport(handle)))
+
+        with patch('logic.openai_captcha._sleep') as sleep:
+            result = solve_bytes(PNG, base_url='https://example.com/v1', api_token='key',
+                                 model='vision-model', log=self.logs.append,
+                                 client_factory=factory)
+        self.assertEqual(result, 'aB29')
+        self.assertEqual(sleep.call_count, 1)
+        self.assertIn('503', ' '.join(self.logs))
+
+    def test_401_is_not_retried(self):
+        calls = []
+
+        def handle(req):
+            calls.append(req)
+            return httpx.Response(401, json={'error': {'message': 'bad key'}})
+
+        def factory(**kwargs):
+            return OpenAI(**kwargs, http_client=httpx.Client(transport=httpx.MockTransport(handle)))
+
+        with patch('logic.openai_captcha._sleep') as sleep:
+            self.assertIsNone(solve_bytes(PNG, base_url='https://example.com/v1', api_token='key',
+                                          model='vision-model', log=self.logs.append,
+                                          client_factory=factory))
+        self.assertEqual(len(calls), 1)
+        self.assertFalse(sleep.called)
+        self.assertIn('ключ не подошёл', ' '.join(self.logs))
+
     def test_answerer_sends_recognized_value(self):
         from unittest.mock import Mock
         challenge=CaptchaChallenge(KIND_IMAGE_URL,image=PNG,image_url='https://example.com/c.png')
@@ -90,7 +129,9 @@ class VisionTests(unittest.TestCase):
             self.assertEqual(OpenAICaptchaSolver().solve(challenge),'aB29')
             self.assertEqual(solve.call_args.args[0],PNG)
         chain=default_chain()
-        self.assertEqual([item.name for item in chain.solvers],['packet_text','openai_vision'])
+        # Человек идёт последним: до него доходит, только если ИИ не справился.
+        self.assertEqual([item.name for item in chain.solvers],
+                         ['packet_text','openai_vision','manual'])
 
     def test_media_flag_blocks_the_provider(self):
         """Медиа выключено — картинка не уходит, запроса нет."""

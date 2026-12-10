@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import os
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -16,6 +17,29 @@ PROMPT = ("Read only the letters and digits shown in the image. "
 # Совпадает с DEFAULT_CAPTCHA_BASE_URL в logic.settings. Здесь продублирован,
 # чтобы модуль оставался рабочим без импорта настроек (CLI, тесты).
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
+
+# Провайдеры регулярно отдают 503/502 на пике нагрузки, а капча живёт
+# секунды. Один короткий повтор чаще всего спасает круг; больше не нужно —
+# окно ожидания капчи 10 с.
+RETRY_STATUSES = (429, 500, 502, 503, 504)
+RETRY_DELAYS = (0.8, 2.0)
+
+# Отдельная ручка, чтобы тесты не ждали реальные секунды.
+_sleep = time.sleep
+
+
+def status_hint(status):
+    """Человеческая расшифровка HTTP-кода провайдера для лога."""
+    return {
+        401: "ключ не подошёл",
+        403: "доступ к модели закрыт",
+        404: "такой модели или пути нет на base_url",
+        429: "лимит запросов у провайдера",
+        500: "внутренняя ошибка провайдера",
+        502: "шлюз провайдера не отвечает",
+        503: "сервис провайдера недоступен, дело не в ключе",
+        504: "провайдер не успел ответить",
+    }.get(status, "")
 
 
 def settings():
@@ -98,15 +122,28 @@ def solve_bytes(image, *, base_url=None, api_token=None, model=None, media=None,
         if client_factory is None:
             from openai import OpenAI
             client_factory = OpenAI
-        with client_factory(base_url=base_url, api_key=api_token, timeout=60.0, max_retries=1) as client:
-            result = client.chat.completions.create(
-                model=model,
-                messages=[{'role': 'user', 'content': [
-                    {'type': 'text', 'text': PROMPT},
-                    {'type': 'image_url', 'image_url': {
-                        'url': f'data:{mime};base64,{base64.b64encode(image).decode("ascii")}'}}
-                ]}],
-            )
+        with client_factory(base_url=base_url, api_key=api_token, timeout=60.0, max_retries=0) as client:
+            result = None
+            for attempt in range(len(RETRY_DELAYS) + 1):
+                try:
+                    result = client.chat.completions.create(
+                        model=model,
+                        messages=[{'role': 'user', 'content': [
+                            {'type': 'text', 'text': PROMPT},
+                            {'type': 'image_url', 'image_url': {
+                                'url': f'data:{mime};base64,{base64.b64encode(image).decode("ascii")}'}}
+                        ]}],
+                    )
+                    break
+                except Exception as exc:
+                    status = getattr(exc, 'status_code', None)
+                    if status not in RETRY_STATUSES or attempt >= len(RETRY_DELAYS):
+                        raise
+                    delay = RETRY_DELAYS[attempt]
+                    log(f'[captcha-ai] Провайдер ответил HTTP {status} '
+                        f'({status_hint(status)}), повтор через {delay:.1f} с '
+                        f'({attempt + 1}/{len(RETRY_DELAYS)})')
+                    _sleep(delay)
         if not result.choices:
             log('[captcha-ai] Провайдер вернул пустой ответ')
             return None
@@ -124,7 +161,9 @@ def solve_bytes(image, *, base_url=None, api_token=None, model=None, media=None,
     except Exception as exc:
         # Provider exceptions can contain a request, token, URL, or response body.
         status = getattr(exc, 'status_code', None)
-        log(f'[captcha-ai] Ошибка провайдера: {type(exc).__name__}' + (f' (HTTP {status})' if isinstance(status, int) else ''))
+        hint = status_hint(status) if isinstance(status, int) else ""
+        log(f'[captcha-ai] Ошибка провайдера: {type(exc).__name__}'
+            + (f' (HTTP {status}: {hint})' if isinstance(status, int) else ''))
     return None
 
 
@@ -147,6 +186,14 @@ class OpenAICaptchaSolver:
         if not enabled:
             challenge.error = 'Распознавание ИИ выключено в настройках'
             return None
+        # Ручной режим «всегда»: не тратим запрос и сразу отдаём человеку.
+        try:
+            from logic.captcha_manual import manual_mode
+            if manual_mode() == 'always':
+                challenge.error = 'Ручной режим: ИИ не вызывается'
+                return None
+        except Exception:
+            pass
         if not media:
             challenge.error = 'В настройках ИИ выключена отправка изображения'
             self.log('[captcha-ai] Медиа-вход выключен: картинку отправить нечем')

@@ -78,6 +78,7 @@ S_TO_WORK = "to_work"
 S_MINIGAME = "minigame"
 S_TO_DROPOFF = "to_dropoff"
 S_RETRY = "retry"
+S_RESET = "reset"
 S_DONE = "done"
 S_FAILED = "failed"
 
@@ -325,29 +326,23 @@ class FarmRunner:
     def _send_menu_answer(self, index: int, items) -> bool:
         """Ответ на JSON-меню iid=10.
 
-        Пункт передаём и индексом, и идентификатором, если сервер его дал:
-        какой из них читает сервер — выясняется экспериментом, но лишнее
-        поле он игнорирует, а недостающее ломает выбор.
+        Формат снят с эталона (logic/slava.py, MENU_PICK):
+        {"r": 1, "i": "<текст пункта>", "l": <индекс>}. Раньше здесь
+        уходило "r": index+1 и "l": 0 — сервер такой ответ не понимал,
+        и меню просто не закрывалось.
         """
         session = getattr(self.bot, "session", None)
         if session is None:
             return False
-        item_id = None
-        if 0 <= index < len(items) and isinstance(items[index], dict):
-            for key in ("id", "i", "s", "v"):
-                value = items[index].get(key)
-                if isinstance(value, (int, str)) and not isinstance(value, bool):
-                    item_id = value
-                    break
-        payload_item = item_id if item_id is not None else index
+        text = item_text(items[index]) if 0 <= index < len(items) else ""
         try:
             return bool(
                 session.send_json(
                     10,
                     {
-                        "r": int(index) + 1,
-                        "i": str(payload_item),
-                        "l": 0,
+                        "r": 1,
+                        "i": text,
+                        "l": int(index),
                     },
                     packet_name="interface_dialog_menu_select",
                 )
@@ -401,6 +396,7 @@ class FarmRunner:
             S_MINIGAME: self._step_minigame,
             S_TO_DROPOFF: self._step_to_dropoff,
             S_RETRY: self._step_retry,
+            S_RESET: self._step_reset,
         }.get(self.state)
 
         if handler is None:
@@ -419,13 +415,46 @@ class FarmRunner:
         return self.state, note
 
     def _step_retry(self):
-        """Восстановление после сбоя: заново к НПС и по кругу."""
+        """Восстановление после сбоя: отойти и заново прийти к пикапу.
+
+        Сервер открывает меню на событие входа в пикап. Если стоять на
+        нём и дёргать SendPickup, событие не повторяется — нужно выйти из
+        радиуса и войти снова. Поэтому сначала уходим на ближайшую точку
+        фермы, потом возвращаемся.
+        """
         if time.time() < getattr(self, "_retry_at", 0):
             return "пауза перед повтором"
-        self.state = S_TO_NPC
+        self.state = S_RESET
         self._pokes = 0
         self._menu_deadline = time.time() + MENU_DEADLINE
-        return "повторяю блок меню"
+        return "повтор: отхожу на точку фермы и вернусь к пикапу"
+
+    def _reset_point(self):
+        """Ближайшая точка фермы дальше 8 м и ближе 100 м — для разгона."""
+        try:
+            pos = self._pos()
+        except Exception:
+            return None
+        points = (FARM_LOCATION, FARM_NPC, FARM_WORK, FARM_MINIGAME, FARM_DROPOFF)
+        best = None
+        for point in points:
+            d = math.dist(pos, point)
+            if d <= 8.0 or d > 100.0:
+                continue
+            if best is None or d < best[0]:
+                best = (d, point)
+        return best[1] if best else None
+
+    def _step_reset(self):
+        """Отойти от пикапа, чтобы вернуться в него на своих ногах."""
+        target = self._reset_point()
+        if target is None:
+            self.state = S_TO_NPC
+            return "точки сброса рядом нет — сразу к НПС"
+        note = self._goto(target, "точку фермы для повтора")
+        self.state = S_TO_NPC
+        self._pickup_move = None
+        return note
 
     def _step_to_farm(self):
         note = self._goto(FARM_LOCATION, "точку фермы")

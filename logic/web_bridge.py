@@ -759,6 +759,8 @@ class WebBridge:
                 settings.captcha_ai_api_key = str(args["captcha_ai_api_key"])
             if "captcha_ai_model" in args:
                 settings.captcha_ai_model = str(args["captcha_ai_model"] or "")
+            if "captcha_manual" in args:
+                settings.captcha_manual = str(args["captcha_manual"] or "off")
         return {"base_password": settings.password_or(),
                 "default_task": settings.default_task,
                 "captcha_ai": settings.captcha_ai_public()}

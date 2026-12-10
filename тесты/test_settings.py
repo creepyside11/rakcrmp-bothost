@@ -200,6 +200,11 @@ class SettingsCommandTests(unittest.TestCase):
         self.assertEqual(self.settings.captcha_ai_api_key, "")
         self.assertFalse(result["captcha_ai"]["has_key"])
 
+    def test_manual_mode_is_saved_and_shown(self):
+        result = self.bridge._cmd_settings({"captcha_manual": "fallback"})
+        self.assertEqual(self.settings.captcha_manual, "fallback")
+        self.assertEqual(result["captcha_ai"]["manual"], "fallback")
+
     def test_bad_base_url_is_rejected(self):
         with self.assertRaises(ValueError):
             self.bridge._cmd_settings({"captcha_ai_base_url": "http://plain-http.example"})

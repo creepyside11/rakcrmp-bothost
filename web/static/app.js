@@ -1421,6 +1421,7 @@ function renderCaptchaSettings(ai) {
   if (document.activeElement !== $('#ai-model')) $('#ai-model').value = ai.model || '';
   $('#ai-enabled').checked = ai.enabled !== false;
   $('#ai-media').checked = ai.media !== false;
+  $('#ai-manual').value = ['off', 'fallback', 'always'].includes(ai.manual) ? ai.manual : 'off';
   $('#ai-key-state').textContent = ai.has_key
     ? `Токен сохранён: ${ai.key_hint || '••••'}. Новый ввод заменит его.`
     : 'Токен не задан.';
@@ -1436,6 +1437,7 @@ async function onCaptchaSettings(event) {
     captcha_ai_media: $('#ai-media').checked,
     captcha_ai_base_url: $('#ai-url').value.trim(),
     captcha_ai_model: $('#ai-model').value.trim(),
+    captcha_manual: $('#ai-manual').value,
   };
   const key = $('#ai-key').value.trim();
   if (key) body.captcha_ai_api_key = key;

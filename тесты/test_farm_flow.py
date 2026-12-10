@@ -255,6 +255,31 @@ class FarmMenuFlowTests(unittest.TestCase):
         self.assertIn(1, keys_pressed, "ALT должен нажиматься вместе с подбором")
         self.assertIn(0, keys_pressed, "ALT должен отпускаться")
 
+    def test_retry_goes_to_farm_point_then_back(self):
+        """Повтор: отойти на ближайшую точку фермы и вернуться к пикапу.
+
+        Сервер открывает меню на вход в пикап. Стоя на нём, повторный
+        SendPickup ничего не даёт — нужен выход из радиуса и новый вход.
+        """
+        bot = FakeBot(pickups={2048: {"x": 1641.3, "y": 1296.9, "z": 12.1}})
+        runner, moves = make_runner(bot)
+        runner.arrive_radius = 5.0
+        runner.start()
+        runner.step()  # to_farm -> to_npc
+        runner.step()  # to_npc -> wait_menu
+        runner._retry_at = 0.0
+        runner.state = farm_mod.S_RETRY
+        state, note = runner.step()
+        self.assertEqual(state, farm_mod.S_RESET)
+        self.assertIn('отхожу', note)
+        state, note = runner.step()
+        self.assertEqual(state, farm_mod.S_TO_NPC)
+        self.assertIn("точку фермы", note)
+        self.assertAlmostEqual(moves[-1][0], farm_mod.FARM_LOCATION[0])
+        self.assertAlmostEqual(moves[-1][1], farm_mod.FARM_LOCATION[1])
+        state, note = runner.step()
+        self.assertEqual(state, farm_mod.S_WAIT_MENU)
+
     def test_pickup_five_meters_away_is_approached_first(self):
         """Подбор с пяти метров меню не открывает — сначала подойти."""
         picked = []
@@ -307,7 +332,7 @@ class FarmCaptchaTests(unittest.TestCase):
         """Ферма больше не застревает на капче-картинке: в цепочке есть ИИ."""
         _, runner = self._runner_at_captcha()
         self.assertEqual([solver.name for solver in runner.captcha_chain.solvers],
-                         ["packet_text", "openai_vision"])
+                         ["packet_text", "openai_vision", "manual"])
 
     def test_dialog_image_url_goes_to_vision_solver(self):
         bot, runner = self._runner_at_captcha()
@@ -383,7 +408,21 @@ class FarmJsonMenuTests(unittest.TestCase):
         self.assertEqual(state, farm_mod.S_PICK_JOB)
         self.assertEqual(bot.session.json_sent[-1][0], 10)
         payload = bot.session.json_sent[-1][1]
-        self.assertEqual(payload["i"], "1")
+        # Формат эталона: {"r":1,"i":"<текст пункта>","l":<индекс>}.
+        self.assertEqual(payload["r"], 1)
+        self.assertEqual(payload["l"], 1)
+        self.assertEqual(payload["i"], "Начать / Закончить работу")
+
+    def test_menu_from_other_interface_is_still_seen(self):
+        """Меню фермы ловим и не на iid=10: сервер может сменить канал."""
+        bot = FakeBot()
+        runner, _ = make_runner(bot)
+        runner.start()
+        runner.step()
+        runner.step()
+        runner.on_dialog_menu(["Начать / Закончить работу"], False, {})
+        state, _ = runner.step()
+        self.assertEqual(state, farm_mod.S_PICK_START)
 
     def test_closed_json_menu_is_dropped(self):
         bot = FakeBot()

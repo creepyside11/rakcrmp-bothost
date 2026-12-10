@@ -583,9 +583,20 @@ class CaptchaAnswerer:
 
 
 def default_chain(log=None):
-    """Распознавание изображений через настроенную vision-модель."""
+    """Текст из пакета, ИИ, в конце — человек.
+
+    Порядок фиксированный, режим решается на ходу: в «always» ИИ сам
+    пропускает запрос, в «fallback» доходит до человека только после
+    ошибки ИИ. Так переключение в настройках работает без перезапуска
+    задачи и без пересборки цепочки.
+    """
     from logic.openai_captcha import OpenAICaptchaSolver
-    return SolverChain([PacketTextSolver(), OpenAICaptchaSolver(log=log)])
+    from logic.captcha_manual import ManualCaptchaSolver
+    return SolverChain([
+        PacketTextSolver(),
+        OpenAICaptchaSolver(log=log),
+        ManualCaptchaSolver(log=log),
+    ])
 
 
 _default_answerer = None

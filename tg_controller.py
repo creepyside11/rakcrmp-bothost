@@ -96,6 +96,13 @@ class TelegramBotController:
         self._live_thread = None
         # Короткий номер -> ключ узла для кнопок «Прокси и VPN».
         self._vpn_picks = {}
+        # Ручной ввод капчи: модуль логики не знает про telebot, транспорт
+        # подключаем здесь. Без этого кнопка «ручной режим» молча висела бы.
+        try:
+            from logic import captcha_manual
+            captcha_manual.set_asker(self._ask_manual_captcha)
+        except Exception:
+            pass
         self._setup_handlers()
 
     @staticmethod
@@ -415,6 +422,25 @@ class TelegramBotController:
             except Exception:
                 pass
 
+    def _ask_manual_captcha(self, request) -> bool:
+        """Отправить капчу человеку в Telegram. False — отправить не вышло."""
+        chat_id = self.admin_id
+        if chat_id is None:
+            chat_id = next(iter(sorted(self.active_chats)), None)
+        if chat_id is None:
+            return False
+        caption = (f"<b>🖼 Капча: нужен ответ</b>\n\n"
+                   f"{html.escape(str(request.caption)[:200])}\n\n"
+                   "Ответьте сообщением: только буквы и цифры из картинки. "
+                   "Бот вставит их в игру сам.")
+        try:
+            import io
+            photo = types.InputFile(io.BytesIO(bytes(request.image)), "captcha.png")
+            self.bot.send_photo(chat_id, photo, caption=caption)
+        except Exception:
+            return False
+        return True
+
     def _render_captcha_ai(self, chat_id, message_id=None, callback_id=None):
         """Экран настроек ИИ-капчи. Тот же раздел, что в мини-приложении."""
         settings = getattr(self.manager, "settings", None)
@@ -426,6 +452,9 @@ class TelegramBotController:
             cfg = settings.captcha_ai_public()
             state = "включено" if cfg["enabled"] else "выключено"
             media = "да" if cfg["media"] else "нет"
+            manual_labels = {"off": "выключен", "fallback": "при ошибке ИИ",
+                             "always": "всегда"}
+            manual = manual_labels.get(cfg.get("manual", "off"), "выключен")
             base = html.escape(cfg["base_url"]) or "<i>по умолчанию</i>"
             model = html.escape(cfg["model"]) or "<i>не задана</i>"
             key = html.escape(cfg["key_hint"]) if cfg["has_key"] else "<i>не задан</i>"
@@ -433,6 +462,7 @@ class TelegramBotController:
                 "<b>🖼 Капча ИИ · медиа</b>\n\n"
                 f"Распознавание: <b>{state}</b>\n"
                 f"Отправка картинки: <b>{media}</b>\n"
+                f"Ручной ввод в Telegram: <b>{manual}</b>\n"
                 f"Base URL: <code>{base}</code>\n"
                 f"Модель: <code>{model}</code>\n"
                 f"API-токен: <code>{key}</code>\n\n"
@@ -447,6 +477,9 @@ class TelegramBotController:
             markup.add(types.InlineKeyboardButton(
                 f"🖼 Медиа: {'включено' if cfg['media'] else 'выключено'}",
                 callback_data="captcha_ai_media_toggle", style="primary"))
+            markup.add(types.InlineKeyboardButton(
+                f"✋ Ручной ввод: {manual}",
+                callback_data="captcha_manual_cycle", style="primary"))
             markup.add(types.InlineKeyboardButton(
                 "🌐 Base URL", callback_data="captcha_ai_set_url", style="primary"))
             markup.add(types.InlineKeyboardButton(
@@ -2656,6 +2689,17 @@ class TelegramBotController:
             elif data == "captcha_ai_menu":
                 self._render_captcha_ai(chat_id, message_id, call.id)
 
+            elif data == "captcha_manual_cycle":
+                settings = getattr(self.manager, "settings", None)
+                if settings is None:
+                    self.bot.answer_callback_query(
+                        call.id, "Настройки недоступны", show_alert=True)
+                    return
+                order = ("off", "fallback", "always")
+                current = settings.captcha_manual
+                settings.captcha_manual = order[(order.index(current) + 1) % len(order)]
+                self._render_captcha_ai(chat_id, message_id, call.id)
+
             elif data.startswith("captcha_ai_"):
                 settings = getattr(self.manager, "settings", None)
                 if settings is None:
@@ -2916,6 +2960,11 @@ class TelegramBotController:
         def cmd_cancel(message):
             if message.chat.id in self.user_states:
                 del self.user_states[message.chat.id]
+            try:
+                from logic import captcha_manual
+                captcha_manual.cancel_all()
+            except Exception:
+                pass
             self.bot.reply_to(message, "Действие отменено.")
 
         @self.bot.message_handler(content_types=['document'])
@@ -2967,6 +3016,24 @@ class TelegramBotController:
         def handle_user_text(message):
             if not self._is_authorized(message.from_user.id):
                 return
+
+            # Ответ на капчу идёт раньше любых состояний: окно в игре
+            # живёт секунды, ждать, пока человек закончит ввод прокси,
+            # нельзя. Команды сюда не попадают.
+            text = (message.text or "").strip()
+            if text and not text.startswith("/"):
+                try:
+                    from logic import captcha_manual
+                    if captcha_manual.pending_count():
+                        request = captcha_manual.resolve(text)
+                        if request is not None:
+                            self.bot.reply_to(
+                                message,
+                                "✅ Ответ принят и отправлен в игру: "
+                                f"<code>{html.escape(text)}</code>")
+                            return
+                except Exception:
+                    pass
 
             state = self.user_states.get(message.chat.id)
             if not state:

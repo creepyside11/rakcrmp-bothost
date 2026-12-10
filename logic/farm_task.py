@@ -257,10 +257,30 @@ class FarmTask(BaseTask):
             self.runner.on_dialog(dialog_id, style, title, info, button1, button2)
 
     def on_receive_json(self, interface_id, data):
-        if self.running and interface_id == 10 and isinstance(data, dict):
-            items = data.get('m') or []
-            self.runner.on_dialog_menu(items if isinstance(items, list) else [items],
-                                       closed=data.get('c') == 1, payload=data)
+        if not self.running or not isinstance(data, dict):
+            return
+        items = data.get('m') or []
+        items = items if isinstance(items, list) else [items]
+        if interface_id == 10:
+            self.runner.on_dialog_menu(items, closed=data.get('c') == 1, payload=data)
+            return
+
+        # Меню фермы ждём на iid=10, но сервер может прислать его другим
+        # интерфейсом. Если в пунктах есть работа/урожай — это точно наше
+        # меню, отдаём раннеру и пишем, каким iid оно пришло.
+        if not items or interface_id in (26, 31):
+            return
+        try:
+            from logic.farm import item_text
+            text = ' '.join(item_text(item).lower() for item in items)
+        except Exception:
+            return
+        if 'работ' not in text and 'урожай' not in text:
+            return
+        self.bot.add_log(
+            f'[ФЕРМА] меню пришло как iid={interface_id}: '
+            f'{[item_text(item) for item in items][:6]}')
+        self.runner.on_dialog_menu(items, closed=data.get('c') == 1, payload=data)
 
     def on_checkpoint(self, x, y, z, radius):
         if not self.running or self.runner.state not in (S_TO_WORK, S_MINIGAME, S_TO_DROPOFF):

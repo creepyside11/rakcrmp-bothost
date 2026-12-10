@@ -11,7 +11,7 @@
   <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
   <link rel="stylesheet" href="/lua-studio.css?v=1">
   <script src="/lua-studio.js?v=1" defer></script>
-  <script src="/app.js?v=garage-10" defer></script>
+  <script src="/app.js?v=garage-11" defer></script>
 </head>
 <body>
   <div id="gate" class="gate">
@@ -273,6 +273,14 @@
             <label class="fld"><span>ID модели с поддержкой изображений</span><input id="ai-model" placeholder="gpt-4o-mini" autocomplete="off" spellcheck="false"></label>
             <label class="fld fld-check"><input id="ai-enabled" type="checkbox"><span>Распознавать капчу через ИИ</span></label>
             <label class="fld fld-check"><input id="ai-media" type="checkbox"><span>Отправлять картинку модели (медиа)</span></label>
+            <label class="fld"><span>Ручной ввод в Telegram</span>
+              <select id="ai-manual">
+                <option value="off">Выключен — только ИИ</option>
+                <option value="fallback">При ошибке ИИ — спросить меня</option>
+                <option value="always">Всегда спрашивать меня</option>
+              </select>
+            </label>
+            <p class="hint">В ручном режиме бот присылает картинку в чат: ответь сообщением, и он вставит текст в игру. При «при ошибке» это происходит после 503, лимита или пустого ответа модели.</p>
             <p class="hint" id="ai-key-state">Токен не задан.</p>
             <p class="hint">Одна настройка на бота: ферма, шахта и капча-картинка используют её сразу, без перезапуска. Токен в ответах панели не отдаётся.</p>
             <div class="btn-row">
