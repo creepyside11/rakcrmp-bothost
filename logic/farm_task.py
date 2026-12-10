@@ -15,6 +15,15 @@ _PROGRESS = re.compile(rb'(\d+(?:[.,]\d+)?)_\s*/_\s*(\d+(?:[.,]\d+)?)')
 
 class FarmTask(BaseTask):
     DURATION = 3600.0
+    # Задача стартует на onconnect, то есть ещё до выбора вокзала. Раньше
+    # MoveToCoord уходил в этот момент и пропадал вместе с телепортом на
+    # спавн: бот стоял на вокзале, а задача ждала его на ферме 10 минут.
+    # Теперь сначала ждём настоящий спавн, потом выдерживаем паузу.
+    SPAWN_SETTLE = 30.0
+    # Дольше трёх минут спавн не ждём: если сервер молчит, пробуем идти.
+    SPAWN_TIMEOUT = 180.0
+    # Нет прогресса столько секунд — команду движения повторяем.
+    TRAVEL_STUCK = 12.0
 
     def __init__(self, bot_instance):
         super().__init__(bot_instance)
@@ -32,20 +41,85 @@ class FarmTask(BaseTask):
         self._target_kg = 5.0
         self._timer = None
 
-    def _travel(self, bot, target):
-        movement_id = self.api.MoveToCoord(*target, mode='walk', completion_distance=2.0,
-                                            stop_on_dialog=True)
+    def _position(self):
+        try:
+            return self.api.getbotposition()
+        except Exception:
+            return None
+
+    def _wait_spawn_settle(self):
+        """Дождаться спавна и выдержать паузу после него.
+
+        Возвращает True, если спавн увидели. Позиция проверяется напрямую:
+        spawned_at не сбрасывается при реконнекте и после переподключения
+        указывал бы на прошлый заход.
+        """
+        from logic.spawn import is_spawned_position
+
         started = time.monotonic()
+        seen_at = None
+        while self.running and self.session.connected:
+            if is_spawned_position(self._position()):
+                if seen_at is None:
+                    seen_at = time.monotonic()
+                    self.bot.add_log(
+                        f'[ФЕРМА] Спавн есть, стартую через {self.SPAWN_SETTLE:.0f} с')
+                if time.monotonic() - seen_at >= self.SPAWN_SETTLE:
+                    return True
+            elif time.monotonic() - started > self.SPAWN_TIMEOUT:
+                self.bot.add_log(
+                    '[ФЕРМА] Спавн не подтвердился за 3 минуты, пробую идти')
+                return False
+            time.sleep(0.5)
+        return False
+
+    def _travel(self, bot, target):
+        movement_id = None
+        started = time.monotonic()
+        best = float('inf')
+        last_progress = started
+
+        def restart_movement():
+            nonlocal movement_id, last_progress
+            if movement_id is not None:
+                try:
+                    self.api.StopMoveToCoord(movement_id, reason='farm_restart')
+                except Exception:
+                    pass
+            movement_id = self.api.MoveToCoord(*target, mode='walk',
+                                               completion_distance=2.0,
+                                               stop_on_dialog=True)
+            last_progress = time.monotonic()
+
         try:
             while self.running and self.session.connected:
-                if math.dist(self.api.getbotposition(), target) <= 3.0:
+                pos = self._position()
+                if pos is None:
+                    time.sleep(0.5)
+                    continue
+                distance = math.dist(pos, target)
+                if distance <= 3.0:
                     return
+                # Прошли хотя бы полметра — считаем, что движение живое.
+                if distance < best - 0.5:
+                    best = distance
+                    last_progress = time.monotonic()
+                if (movement_id is None
+                        or time.monotonic() - last_progress > self.TRAVEL_STUCK):
+                    # Телепорт на вокзал или сброс движения сервером
+                    # оставляет нас стоять с живым id. Повторяем команду.
+                    restart_movement()
+                    best = distance
                 if time.monotonic() - started > 600:
                     raise RuntimeError('не удалось добраться до точки за 10 минут')
                 time.sleep(0.5)
             raise RuntimeError('задача остановлена или соединение разорвано')
         finally:
-            self.api.StopMoveToCoord(movement_id, reason='farm_end')
+            if movement_id is not None:
+                try:
+                    self.api.StopMoveToCoord(movement_id, reason='farm_end')
+                except Exception:
+                    pass
 
     def stop(self):
         if not self.running:
@@ -151,6 +225,11 @@ class FarmTask(BaseTask):
     def _run_loop(self):
         try:
             immortal.enable(self.bot, log=self.bot.add_log)
+            # Движение до спавна бессмысленно: сервер телепортирует бота на
+            # вокзал и команда сбрасывается. Ждём спавн и 30 секунд тишины.
+            if not self._wait_spawn_settle():
+                if not self.running or not self.session.connected:
+                    return
             self.runner.start()
             while self.running and self.session.connected:
                 if self.runner.state in (S_TO_WORK, S_MINIGAME, S_TO_DROPOFF) and self._work_started is None:

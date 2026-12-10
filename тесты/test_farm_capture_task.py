@@ -54,5 +54,48 @@ class FarmCaptureTaskTest(unittest.TestCase):
         self.assertEqual(self.task.runner.state, S_RETRY)
         self.assertEqual(self.task.runner.cycles, 0)
 
+
+class SpawnWaitTest(unittest.TestCase):
+    """Ферма ждёт настоящий спавн, а не команду подключения."""
+
+    class Api:
+        def __init__(self, pos):
+            self.pos = pos
+        def getbotposition(self):
+            return self.pos
+
+    class Session:
+        connected = True
+
+    class Bot:
+        def __init__(self, pos):
+            self.api = SpawnWaitTest.Api(pos)
+            self.session = SpawnWaitTest.Session()
+            self.logs = []
+        def add_log(self, message):
+            self.logs.append(message)
+
+    def _task(self, pos):
+        task = FarmTask(self.Bot(pos))
+        task.running = True
+        return task
+
+    def test_station_position_counts_as_spawn(self):
+        task = self._task((-2152.833, 1558.348, 9.884))
+        task.SPAWN_SETTLE = 0.0
+        self.assertTrue(task._wait_spawn_settle())
+
+    def test_auth_zone_does_not_count_as_spawn(self):
+        task = self._task((13.703, 485.29, -20.0))
+        task.SPAWN_TIMEOUT = 0.0
+        self.assertFalse(task._wait_spawn_settle())
+        self.assertIn('не подтвердился', task.bot.logs[-1])
+
+    def test_stopped_task_does_not_wait(self):
+        task = self._task((13.703, 485.29, -20.0))
+        task.running = False
+        self.assertFalse(task._wait_spawn_settle())
+
+
 if __name__ == '__main__':
     unittest.main()
