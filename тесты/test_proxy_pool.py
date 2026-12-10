@@ -284,8 +284,22 @@ class PoolTests(unittest.TestCase):
     def test_remove_subscription(self):
         pool = self._pool()
         pool.add_subscription("https://sub.example.org/abc", name="Моя")
+        pool.refresh()
+        self.assertTrue(pool.nodes())
+        self.assertTrue(pool.results)
         self.assertTrue(pool.remove_subscription("Моя"))
         self.assertEqual(pool.subscriptions, [])
+        self.assertEqual(pool.nodes(), [], "узлы удалённой подписки остались в кеше")
+        self.assertEqual(pool.results, {}, "проверки удалённой подписки остались")
+
+    def test_remove_subscription_keeps_manual_nodes(self):
+        pool = self._pool()
+        pool.add_subscription("https://sub.example.org/abc", name="Моя")
+        pool.add_manual("socks5://127.0.0.1:10808", name="HAPP")
+        pool.refresh()
+        self.assertTrue(pool.remove_subscription("Моя"))
+        names = [n.name for n in pool.nodes()]
+        self.assertEqual(names, ["HAPP"])
 
     def test_manual_proxy_added_and_usable(self):
         plan = {"socks5://127.0.0.1:10808": (True, True)}

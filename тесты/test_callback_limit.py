@@ -8,6 +8,7 @@ Telegram отвечает 400 BUTTON_DATA_INVALID и отвергает ВСЮ �
 import json
 import os
 import re
+import tempfile
 import threading
 import unittest
 from unittest import mock
@@ -106,6 +107,35 @@ class RenderedLimitTests(unittest.TestCase):
         self.ctrl._render_vpn_menu(1)
         self.assertEqual(self.ctrl._vpn_picks.get("0"), node.key)
         os.path.exists("/tmp/_cb_test2.json") and os.unlink("/tmp/_cb_test2.json")
+
+    def test_subscription_delete_buttons(self):
+        """У подписки длинный URL — в кнопку он не влезает, удаляем по номеру."""
+        from logic import proxy_pool as P
+
+        directory = tempfile.mkdtemp()
+        try:
+            url = "https://sub.example.org/very/long/path?token=abcdef123456"
+            pool = P.ProxyPool(os.path.join(directory, "pool.json"),
+                               loader=lambda u, **k: [], log=lambda _m: None)
+            pool.bridge = None
+            pool.add_subscription(url, name="Моя подписка", fetch=False)
+            self.manager.proxy_pool = pool
+
+            self.ctrl._render_vpn_menu(1)
+            markup = self.sent[-1]
+            datas = [button.callback_data or ""
+                     for row in markup.keyboard for button in row]
+            self.assertIn("vpn_sub_del:0", datas)
+            for data in datas:
+                self.assertLessEqual(len(data.encode("utf-8")), LIMIT)
+            self.assertEqual(self.ctrl._vpn_subs["0"], url)
+
+            self.ctrl._render_vpn_sub_confirm(1, None, "0")
+            self.assertTrue(pool.remove_subscription(self.ctrl._vpn_subs["0"]))
+            self.assertEqual(pool.subscriptions, [])
+        finally:
+            import shutil
+            shutil.rmtree(directory, ignore_errors=True)
 
 
 if __name__ == "__main__":

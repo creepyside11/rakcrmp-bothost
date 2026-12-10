@@ -363,6 +363,11 @@ class ProxyPool:
                 raise ProxyPoolError(f"не скачал подписку: {exc}") from exc
             if not nodes:
                 raise ProxyPoolError("подписка не содержит рабочих узлов")
+            # Источник нужен, чтобы при удалении подписки вычистить
+            # именно её узлы из кеша. Свой загрузчик может его не ставить.
+            for node in nodes:
+                if not node.source:
+                    node.source = url
 
         with self._lock:
             existing = next((s for s in self.subscriptions if s.get("url") == url), None)
@@ -390,18 +395,37 @@ class ProxyPool:
         return nodes
 
     def remove_subscription(self, needle: str) -> bool:
+        """Удалить подписку и её узлы из кеша.
+
+        Без чистки кеша удалённая подписка оставалась в списке до
+        следующего обновления: узлы лежали в результатах проверки, хотя
+        саму ссылку уже выкинули.
+        """
         needle = (needle or "").strip()
         removed = False
+        removed_urls: set[str] = set()
         with self._lock:
             keep = []
             for item in self.subscriptions:
-                if needle and (needle == item.get("url") or needle == item.get("name")):
+                url = str(item.get("url") or "")
+                if needle and (needle == url or needle == item.get("name")):
                     removed = True
+                    removed_urls.add(url)
                     continue
                 keep.append(item)
             self.subscriptions = keep
+            if removed_urls:
+                self._cached_nodes = [
+                    node for node in self._cached_nodes
+                    if node.source not in removed_urls
+                ]
+                for key, res in list(self.results.items()):
+                    if res.node.source in removed_urls:
+                        self.results.pop(key, None)
         if removed:
             self.save()
+            for url in sorted(removed_urls):
+                self.log(f"[ПРОКСИ] подписка удалена: {url}")
         return removed
 
     def add_manual(self, proxy: str, name: str = "") -> VpnNode:
@@ -489,6 +513,9 @@ class ProxyPool:
             except Exception as exc:
                 self.log(f"[ПРОКСИ] подписка не отвечает ({sub.get('name') or url}): {exc}")
                 continue
+            for node in nodes:
+                if not node.source:
+                    node.source = url
             collected.extend(nodes)
             sub["nodes"] = len(nodes)
         with self._lock:

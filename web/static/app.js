@@ -1170,6 +1170,8 @@ function renderVpn() {
   resultCount.textContent = S.vpnLoading ? 'Загрузка…' : `Найдено: ${view.total || 0}`;
   if (S.vpnLoading) return;
 
+  renderSubscriptions(view.subscriptions || S.vpn.subscriptions || []);
+
   const box = $('#nodes');
   box.replaceChildren();
   const nodes = view.nodes || [];
@@ -1211,6 +1213,54 @@ function renderVpn() {
     const previous = pagerButton('←', 'Предыдущая страница', page - 1, page === 1);
     const next = pagerButton('→', 'Следующая страница', page + 1, page === pages);
     pager.append(previous, counter, next);
+  }
+}
+
+function subUrlLabel(url) {
+  try {
+    const parsed = new URL(url);
+    const tail = parsed.pathname.length > 18 ? parsed.pathname.slice(0, 18) + '…' : parsed.pathname;
+    return parsed.host + tail;
+  } catch {
+    return url;
+  }
+}
+
+function renderSubscriptions(subs) {
+  const block = $('#vpn-subs-block');
+  if (!block) return;
+  block.hidden = !subs.length;
+  $('#vpn-subs-info').textContent = subs.length ? `${subs.length} шт.` : '';
+  if (!subs.length) return;
+  const list = $('#vpn-subs');
+  list.replaceChildren();
+  for (const sub of subs) {
+    const card = document.createElement('article');
+    card.className = 'node';
+    card.innerHTML = `
+      <span class="dot online" aria-hidden="true"></span>
+      <div class="node-main">
+        <div class="node-heading"><h3 class="node-name">${esc(sub.name)}</h3></div>
+        <div class="node-sub" title="${esc(sub.url)}">${sub.nodes ? esc(sub.nodes + ' узлов') + ' · ' : ''}${esc(subUrlLabel(sub.url))}</div>
+      </div>
+      <button type="button" class="btn btn-sm btn-danger" data-del>Удалить</button>`;
+    $('[data-del]', card).addEventListener('click', () => removeSubscription(sub));
+    list.appendChild(card);
+  }
+}
+
+async function removeSubscription(sub) {
+  const sure = await choose(`Удалить подписку «${sub.name}»?`, [
+    { label: 'Да, удалить', value: true },
+  ], { hint: 'Узлы пропадут из пула. Аккаунты, которые уже на них сидят, останутся на текущем прокси до смены.' });
+  if (!sure) return;
+  try {
+    await api('vpn_sub_del', { url: sub.url });
+    S.vpn.subscriptions = (S.vpn.subscriptions || []).filter(item => item.url !== sub.url);
+    await loadVpn();
+    good('Подписка удалена');
+  } catch (error) {
+    fail(error);
   }
 }
 
@@ -1267,6 +1317,7 @@ async function loadVpn() {
     S.vpnList = result;
     S.vpn.summary = result.summary || {};
     S.vpn.saved = result.saved || [];
+    S.vpn.subscriptions = result.subscriptions || [];
     S.vpnLoaded = true;
     S.vpnPage = result.page || 1;
     return true;

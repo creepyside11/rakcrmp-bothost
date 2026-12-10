@@ -421,7 +421,7 @@ class Handler(BaseHTTPRequestHandler):
             "goto", "delta_goto", "goal_many",
             "add", "add_many", "proxy_bot", "proxy_all", "proxy_many",
             "vpn_status", "vpn_refresh", "vpn_use", "vpn_ban", "vpn_unban",
-            "vpn_sub_add", "settings", "ping", "switch_project",
+            "vpn_sub_add", "vpn_sub_del", "settings", "ping", "switch_project",
             "account_logs",
             "manual_start", "manual_stop", "manual_state", "manual_chat", "manual_answer",
         }

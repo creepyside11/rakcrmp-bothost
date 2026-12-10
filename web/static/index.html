@@ -11,7 +11,7 @@
   <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
   <link rel="stylesheet" href="/lua-studio.css?v=1">
   <script src="/lua-studio.js?v=1" defer></script>
-  <script src="/app.js?v=garage-8" defer></script>
+  <script src="/app.js?v=garage-9" defer></script>
 </head>
 <body>
   <div id="gate" class="gate">
@@ -138,6 +138,10 @@
           </div>
         </div>
         <div class="stat-row stat-row-three" id="vpn-stats"></div>
+        <div id="vpn-subs-block" hidden>
+          <div class="section-top"><div><h2>Подписки</h2><p id="vpn-subs-info" class="muted"></p></div></div>
+          <div id="vpn-subs" class="list"></div>
+        </div>
         <div class="list-controls">
           <div class="section-top"><div><h2>Узлы</h2><p id="vpn-results" class="muted" aria-live="polite"></p></div>
             <button type="button" class="btn" id="vpn-refresh">Проверить узлы</button></div>

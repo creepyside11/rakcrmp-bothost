@@ -760,6 +760,32 @@ class VpnPaginationTests(unittest.TestCase):
             import shutil
             shutil.rmtree(d, ignore_errors=True)
 
+    def test_subscriptions_in_payload_and_delete(self):
+        """Панель получает список подписок и удаляет их по URL."""
+        d = tempfile.mkdtemp()
+        try:
+            path = os.path.join(d, "pool.json")
+            pool = ProxyPool(path, loader=lambda u, **k: [],
+                            prober=lambda n, **k: [], clock=lambda: 1.0)
+            url = "https://sub.example.org/abc"
+            pool.add_subscription(url, name="Моя", fetch=False)
+            bridge = self._bridge(pool)
+
+            payload = bridge._vpn_payload()
+            self.assertEqual(len(payload["subscriptions"]), 1)
+            self.assertEqual(payload["subscriptions"][0]["url"], url)
+            self.assertEqual(payload["subscriptions"][0]["name"], "Моя")
+
+            bridge._cmd_vpn_sub_del({"url": url})
+            self.assertEqual(pool.subscriptions, [])
+            self.assertEqual(bridge._vpn_payload()["subscriptions"], [])
+
+            with self.assertRaises(ValueError):
+                bridge._cmd_vpn_sub_del({"url": url})
+        finally:
+            import shutil
+            shutil.rmtree(d, ignore_errors=True)
+
 
 if __name__ == "__main__":
     unittest.main()

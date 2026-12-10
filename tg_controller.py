@@ -46,6 +46,9 @@ def save_proxy_to_file(name: str, proxy_str: str):
 # Сколько узлов на одной странице раздела «Прокси и VPN». Раньше список
 # обрезался, и до дальних узлов было не добраться.
 VPN_PAGE_SIZE = 8
+# Сколько подписок показывать кнопками удаления: остальные всё равно
+# видны в тексте, а клавиатура Telegram не должна расти бесконечно.
+VPN_SUB_LIMIT = 8
 
 
 def _format_account_logs(bot, lua_only=False):
@@ -1359,6 +1362,7 @@ class TelegramBotController:
         else:
             statuses = pool.statuses()
             summary = pool.summary()
+            subs = list(getattr(pool, "subscriptions", None) or [])
             lines = ["<b>🌐 Прокси и VPN</b>", ""]
 
             if statuses:
@@ -1409,6 +1413,16 @@ class TelegramBotController:
                     )
             else:
                 lines.append("<i>Узлов нет. Добавь подписку или локальный прокси.</i>")
+
+            if subs:
+                lines.append("")
+                lines.append(f"<b>Подписки: {len(subs)}</b>")
+                for item in subs[:VPN_SUB_LIMIT]:
+                    name = html.escape(str(item.get("name") or item.get("url") or "подписка"))
+                    count = int(item.get("nodes") or 0)
+                    lines.append(f"• {name} — {count} узлов")
+                if len(subs) > VPN_SUB_LIMIT:
+                    lines.append(f"<i>и ещё {len(subs) - VPN_SUB_LIMIT}</i>")
 
             if summary["last_error"]:
                 lines.append(f"\n⚠️ {summary['last_error']}")
@@ -1464,6 +1478,20 @@ class TelegramBotController:
                             style="primary"))
                     markup.row(*nav)
 
+            if subs:
+                # Ссылку подписки в callback_data не влезет: лимит 64 байта,
+                # а URL длиннее. Держим её по короткому номеру рядом.
+                self._vpn_subs = {}
+                markup.add(types.InlineKeyboardButton(
+                    "— Удалить подписку —", callback_data="vpn_noop", style="primary"))
+                for index, item in enumerate(subs[:VPN_SUB_LIMIT]):
+                    token = str(index)
+                    self._vpn_subs[token] = str(item.get("url") or "")
+                    name = str(item.get("name") or item.get("url") or "подписка")
+                    markup.add(types.InlineKeyboardButton(
+                        f"🗑 {name[:30]}",
+                        callback_data=f"vpn_sub_del:{token}", style="danger"))
+
             if summary["usable"]:
                 markup.add(types.InlineKeyboardButton(
                     "⚡️ Раздать рабочие всем ботам", callback_data="vpn_apply_all", style="success"))
@@ -1486,6 +1514,45 @@ class TelegramBotController:
             except Exception:
                 if not quiet:
                     self.bot.send_message(chat_id, text, reply_markup=markup)
+        if callback_id:
+            try:
+                self.bot.answer_callback_query(callback_id)
+            except Exception:
+                pass
+
+    def _render_vpn_sub_confirm(self, chat_id, message_id, token, callback_id=None):
+        """Подтверждение удаления подписки: одна кнопка, без случайных нажатий."""
+        url = (getattr(self, "_vpn_subs", None) or {}).get(token, "")
+        pool = getattr(self.manager, "proxy_pool", None)
+        name = url
+        if pool is not None and url:
+            for item in list(getattr(pool, "subscriptions", None) or []):
+                if str(item.get("url") or "") == url:
+                    name = str(item.get("name") or url)
+                    break
+        markup = types.InlineKeyboardMarkup(row_width=2)
+        markup.add(
+            types.InlineKeyboardButton(
+                "🗑 Удалить", callback_data=f"vpn_sub_del_do:{token}", style="danger"),
+            types.InlineKeyboardButton(
+                "Отмена", callback_data="vpn_menu", style="primary"),
+        )
+        text = (
+            "<b>Удалить подписку?</b>\n\n"
+            f"<b>{html.escape(name)}</b>\n"
+            f"<code>{html.escape(url[:120])}</code>\n\n"
+            "<i>Узлы подписки исчезнут из пула. Аккаунты, которые уже на них "
+            "сидят, останутся на текущем прокси до смены.</i>"
+        )
+        if message_id is None:
+            self.bot.send_message(chat_id, text, reply_markup=markup)
+        else:
+            try:
+                self.bot.edit_message_text(
+                    text, chat_id=chat_id, message_id=message_id, reply_markup=markup
+                )
+            except Exception:
+                self.bot.send_message(chat_id, text, reply_markup=markup)
         if callback_id:
             try:
                 self.bot.answer_callback_query(callback_id)
@@ -2697,6 +2764,30 @@ class TelegramBotController:
                     "через мост sing-box, если тот стоит на сервере.",
                 )
                 self.bot.answer_callback_query(call.id)
+
+            elif data.startswith("vpn_sub_del:"):
+                token = data.split(":", 1)[1]
+                url = (getattr(self, "_vpn_subs", None) or {}).get(token, "")
+                if not url:
+                    self.bot.answer_callback_query(
+                        call.id, "Меню устарело, открой заново", show_alert=True)
+                    return
+                self._render_vpn_sub_confirm(chat_id, message_id, token, call.id)
+
+            elif data.startswith("vpn_sub_del_do:"):
+                token = data.split(":", 1)[1]
+                url = (getattr(self, "_vpn_subs", None) or {}).get(token, "")
+                pool = getattr(self.manager, "proxy_pool", None)
+                if pool is None or not url:
+                    self.bot.answer_callback_query(
+                        call.id, "Пул прокси не запущен", show_alert=True)
+                    return
+                if pool.remove_subscription(url):
+                    self.bot.answer_callback_query(call.id, "Подписка удалена")
+                else:
+                    self.bot.answer_callback_query(
+                        call.id, "Уже удалена", show_alert=True)
+                self._render_vpn_menu(chat_id, message_id, None, quiet=True)
 
             elif data == "vpn_apply_all":
                 pool = getattr(self.manager, "proxy_pool", None)

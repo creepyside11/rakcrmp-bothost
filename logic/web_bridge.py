@@ -708,6 +708,17 @@ class WebBridge:
         _start_vpn_refresh(pool)
         return {"added": name, "nodes": len(nodes)}
 
+    def _cmd_vpn_sub_del(self, args):
+        pool = getattr(self.manager, "proxy_pool", None)
+        if pool is None:
+            raise ValueError("пул прокси не запущен")
+        url = str(args.get("url") or args.get("name") or "").strip()
+        if not url:
+            raise ValueError("не указана подписка")
+        if not pool.remove_subscription(url):
+            raise ValueError("подписка не найдена")
+        return {"removed": url}
+
     def _cmd_settings(self, args):
         settings = getattr(self.manager, "settings", None)
         if settings is None:
@@ -804,9 +815,25 @@ class WebBridge:
         pool = getattr(self.manager, "proxy_pool", None)
         if pool is None:
             return {"available": False, "nodes": [], "summary": {},
-                    "page": 1, "pages": 0, "total": 0}
+                    "subscriptions": [], "page": 1, "pages": 0, "total": 0}
         from logic.vpn_probe import ProbeResult
         from logic.vpn_sub import parse_link
+
+        # Подписки: панель показывает их списком и даёт удалять. URL нужен
+        # как идентификатор — имена могут совпадать.
+        subscriptions = []
+        for item in list(getattr(pool, "subscriptions", None) or []):
+            try:
+                url = str(item.get("url") or "")
+                if not url:
+                    continue
+                subscriptions.append({
+                    "url": url,
+                    "name": str(item.get("name") or url),
+                    "nodes": int(item.get("nodes") or 0),
+                })
+            except Exception:
+                continue
 
         nodes = []
         summary = {}
@@ -888,7 +915,8 @@ class WebBridge:
             except Exception:
                 continue
         return {"available": True, "nodes": nodes, "summary": summary,
-                "saved": saved, "page": page, "pages": pages,
+                "subscriptions": subscriptions, "saved": saved,
+                "page": page, "pages": pages,
                 "total": total, "per_page": per_page}
 
     def _snapshot(self) -> None:
