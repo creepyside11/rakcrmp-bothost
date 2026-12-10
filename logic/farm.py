@@ -63,6 +63,9 @@ FARM_DROPOFF = (1189.129, 1313.498, 18.644)
 # Дерево после сбора уходит на восстановление («До восстановления урожая:
 # N сек.» в подсказке). Если яблок нет столько секунд — идём к соседнему.
 TREE_DWELL = 18.0
+# Сколько ждём доказательства работы уже на точке сбора, прежде чем
+# вернуться к НПС и пройти блок меню заново.
+WORK_PROOF_WAIT = 60.0
 
 # Тексты пунктов. Ищем по подстроке, регистр не важен.
 MENU_START_WORK = "Начать / Закончить"
@@ -253,6 +256,7 @@ class FarmRunner:
         # Когда ответ на капчу уже ушёл. Всё, что пришло позже, — новая
         # проверка, её надо решать заново.
         self._captcha_answered_at = 0.0
+        self._captcha_closed = False
         # Куда вернуться после капчи. Вторая проверка может прийти уже
         # после устройства, и тогда возвращаемся не в ожидание найма.
         self._after_captcha = None
@@ -292,11 +296,21 @@ class FarmRunner:
         обязана о ней знать: иначе шаг «проверка» считал, что капчи не
         было, и уходил на точку сбора без работы.
         """
-        self._captcha_json_at = time.time()
         self._captcha_json = data if isinstance(data, dict) else {}
         url = ""
         if isinstance(self._captcha_json, dict):
             url = str(self._captcha_json.get("u") or "")[:120]
+
+        if not url and self._captcha_json.get("c"):
+            # {"c": 1} — сервер закрыл проверку. Это и есть «капча пройдена»,
+            # раньше пакет молча проглатывался.
+            self._captcha_closed = True
+            self._event("капча iid 26: сервер закрыл проверку")
+            self.log("[farm] сервер закрыл проверку капчи")
+            return
+
+        self._captcha_json_at = time.time()
+        self._captcha_closed = False
         self._event(f"капча iid 26: {url or 'без ссылки'}")
         self.log(f"[farm] капча пришла интерфейсом 26: {url or 'без ссылки'}")
         if self.state not in (S_CAPTCHA, S_IDLE, S_DONE, S_FAILED):
@@ -830,7 +844,13 @@ class FarmRunner:
         if not isinstance(last, dict) or not last.get("sent"):
             return False, ""
         sent_at = float(last.get("at") or 0.0)
-        if sent_at and self._captcha_json_at and sent_at < self._captcha_json_at - 2.0:
+        if not sent_at:
+            return False, ""
+        # Ответ должен быть свежее предыдущей закрытой проверки, иначе на
+        # втором круге засчитается старый.
+        if self._captcha_answered_at and sent_at <= self._captcha_answered_at:
+            return False, ""
+        if self._captcha_json_at and sent_at < self._captcha_json_at - 2.0:
             return False, ""
         return True, str(last.get("answer") or "")
 
@@ -919,29 +939,42 @@ class FarmRunner:
         except Exception:
             return False
 
+    def _captcha_passed(self, text):
+        """Ответ ушёл — уходим из ожидания сразу, не выжидая окно."""
+        self.log(f"[farm] ответ на капчу ушёл ({text!r}), проверка закрыта")
+        self._captcha_json_at = 0.0
+        self._captcha_closed = False
+        self._captcha_answered_at = time.time()
+        self.captchas_solved += 1
+        self.state = self._captcha_exit()
+        self._hire_at = time.time()
+        reason = f" ({text})" if text else ""
+        if self.state == S_HIRE:
+            return f"ответ капчи ушёл{reason}, жду подтверждения устройства"
+        return f"ответ капчи ушёл{reason}, возвращаюсь в {self.state}"
+
     def _step_captcha(self):
         dlg = self._captcha_dialog()
         if dlg is None:
-            # Капча приходит с задержкой. Раньше бот уходил на работу сразу
-            # после ответа на "Выбор работы" и проверку не проходил.
+            # 1. Ответ уже ушёл (решатель или ручной ввод) — ждать нечего.
+            #    Раньше эта проверка стояла ПОСЛЕ ожидания окна, и бот
+            #    висел «жду ответ решателя» все 45 секунд после того, как
+            #    ответ давно отправился.
+            answered, text = self._captcha_json_answer()
+            if answered:
+                return self._captcha_passed(text)
+            # 2. Сервер закрыл проверку сам: {"c": 1}.
+            if self._captcha_closed:
+                return self._captcha_passed("сервер закрыл проверку")
+            # 3. Человек печатает ответ в Telegram — окно продлеваем.
             if self._manual_pending():
                 self._captcha_deadline = time.time() + CAPTCHA_WAIT
                 return "жду ответ человека на капчу в Telegram"
+            # 4. Ещё не пришло ни капчи, ни ответа — ждём окно.
             if time.time() < getattr(self, "_captcha_deadline", 0):
                 if self._captcha_json_at:
-                    return "капча iid 26 пришла, жду ответ решателя"
+                    return "капча пришла, решатель ещё не ответил"
                 return "жду окно проверки"
-            answered, text = self._captcha_json_answer()
-            if answered:
-                self.log(f"[farm] капчу iid 26 уже ответил общий решатель: {text!r}")
-                self._captcha_json_at = 0.0
-                self._captcha_answered_at = time.time()
-                self.captchas_solved += 1
-                self.state = self._captcha_exit()
-                self._hire_at = time.time()
-                if self.state == S_HIRE:
-                    return "ответ капчи ушёл, жду подтверждения устройства"
-                return f"ответ капчи ушёл, возвращаюсь в {self.state}"
             if self._captcha_json_at:
                 self.state = S_RETRY
                 self._retry_at = time.time() + 3.0
@@ -1006,13 +1039,21 @@ class FarmRunner:
             return f"устроился ({evidence or 'подтверждено'}) — иду на точку сбора"
         waited = time.time() - self._hire_at
         if waited > HIRE_WAIT:
-            self.state = S_RETRY
-            self._retry_at = time.time() + 3.0
+            # Чата с «Вы устроились» может не быть вовсе: в записи сервер
+            # молчит, а доказательство появляется только у дерева — там
+            # приходит подсказка «Дерево с яблоками» и прогресс сбора.
+            # Поэтому не повторяем блок сразу, а идём на точку сбора и
+            # проверяем уже там. Если и там тишина — _step_minigame вернёт
+            # в повтор. В лог пишется, что именно успело прийти.
             timeline = self._hire_timeline()
-            self.log(f"[farm] устройство не подтвердилось, что пришло: {timeline}")
-            return (f"устройство не подтвердилось за {waited:.0f} с "
-                    f"(ни чата, ни рабочей формы) — повторяю блок")
-        return f"жду подтверждения устройства ({waited:.0f} с)"
+            self.log(f"[farm] устройство не подтвердилось за {waited:.0f} с, "
+                     f"что пришло: {timeline}")
+            self.log("[farm] иду на точку сбора без чата — проверю по подсказке дерева")
+            self.state = S_TO_WORK
+            return ("чата об устройстве нет — иду на точку сбора, "
+                    "проверю по подсказке дерева")
+        return (f"жду подтверждения устройства ({waited:.0f} с): "
+                f"ни чата «Вы устроились», ни формы сбора пока нет")
 
     def _step_to_work(self):
         note = self._goto(self._next_tree(), "ближайшую яблоню")
@@ -1032,6 +1073,14 @@ class FarmRunner:
                 self.state = S_RETRY
                 self._retry_at = time.time() + 10.0
                 return f"нет подтверждения сбора за {elapsed:.0f}с, повторяю"
+            if elapsed > WORK_PROOF_WAIT and not self.hired()[0]:
+                # На точке сбора тоже ни подсказки дерева, ни яблока, ни
+                # прогресса — значит работы нет. Возвращаемся к НПС.
+                self.log(f"[farm] на точке сбора за {elapsed:.0f} с нет ни "
+                         f"подсказки дерева, ни сбора — работы нет")
+                self.state = S_RETRY
+                self._retry_at = time.time() + 3.0
+                return "работы нет на точке сбора — повторяю блок меню"
             idle = time.time() - max(self.last_apple_at, self.last_tree_move_at,
                                      self.minigame_started_at)
             if idle > TREE_DWELL:

@@ -441,8 +441,13 @@ class FarmCaptchaTests(unittest.TestCase):
         self.assertEqual(state, farm_mod.S_TO_WORK)
         self.assertIn('устроился', note)
 
-    def test_without_hire_confirmation_bot_does_not_travel(self):
-        """Нет подтверждения — на точку сбора не едем, повторяем блок."""
+    def test_without_hire_confirmation_still_goes_to_trees(self):
+        """Чата может не быть: доказательство живёт у дерева.
+
+        Раньше бот в этом месте уходил в повтор и стоял у НПС вечно.
+        Теперь он честно пишет, что чата нет, и идёт проверять по
+        подсказке дерева.
+        """
         bot = FakeBot()
         runner, moves = make_runner(bot, hired=False)
         runner.start()
@@ -451,9 +456,10 @@ class FarmCaptchaTests(unittest.TestCase):
         runner.state = farm_mod.S_HIRE
         runner._hire_at = time.time() - farm_mod.HIRE_WAIT - 1
         state, note = runner.step()
-        self.assertEqual(state, farm_mod.S_RETRY)
-        self.assertIn('не подтвердилось', note)
-        self.assertEqual(moves, [], 'без устройства ехать на сбор нельзя')
+        self.assertEqual(state, farm_mod.S_TO_WORK)
+        self.assertIn('чата об устройстве нет', note)
+        state, _ = runner.step()
+        self.assertIn(moves[-1], farm_mod.TREE_POINTS)
 
     def test_hire_confirmation_comes_from_chat(self):
         """Чат «Вы устроились» — доказательство, и он попадает в лог."""
@@ -528,6 +534,26 @@ class TreeHopTests(unittest.TestCase):
         self.assertIn('яблон', note)
         self.assertIn(moves[-1], farm_mod.TREE_POINTS)
         self.assertNotEqual(moves[-1], farm_mod.TREE_POINTS[0])
+
+    def test_no_work_proof_at_trees_returns_to_npc(self):
+        bot = FakeBot()
+        runner, _ = make_runner(bot, hired=False)
+        runner.state = farm_mod.S_MINIGAME
+        runner.on_minigame = lambda r: False
+        runner.minigame_started_at = time.time() - farm_mod.WORK_PROOF_WAIT - 1
+        state, note = runner.step()
+        self.assertEqual(state, farm_mod.S_RETRY)
+        self.assertIn('работы нет', note)
+
+    def test_work_proof_at_trees_keeps_collecting(self):
+        bot = FakeBot()
+        runner, _ = make_runner(bot, hired=True)
+        runner.state = farm_mod.S_MINIGAME
+        runner.on_minigame = lambda r: False
+        runner.minigame_started_at = time.time() - farm_mod.WORK_PROOF_WAIT - 1
+        runner.note_apple()
+        state, _ = runner.step()
+        self.assertEqual(state, farm_mod.S_MINIGAME)
 
     def test_fresh_apple_keeps_bot_on_the_tree(self):
         bot = FakeBot()
@@ -627,6 +653,71 @@ class SecondCaptchaTests(unittest.TestCase):
         runner.state = farm_mod.S_HIRE
         runner._hire_at = time.time()
         return bot, runner
+
+
+class AnsweredCaptchaTests(unittest.TestCase):
+    """Ответ ушёл — из ожидания выходим сразу, а не через 45 секунд."""
+
+    def _runner(self):
+        bot = FakeBot()
+        runner, _ = make_runner(bot)
+        open_main_menu(runner)
+        runner.step()
+        runner.on_dialog(0, 5, *JOB_MENU)
+        runner.step()
+        return bot, runner
+
+    def _stub_answerer(self, answer='zz99'):
+        from logic.captcha import get_answerer
+        answerer = get_answerer()
+        saved = answerer.last
+        answerer.last = {'sent': True, 'answer': answer, 'at': time.time()}
+        return answerer, saved
+
+    def test_answer_sent_leaves_window_immediately(self):
+        """Раньше проверка стояла после ожидания — 45 с впустую."""
+        bot, runner = self._runner()
+        runner.on_captcha_json({'o': 1, 'u': 'https://cdn.example/a.png'})
+        self.assertEqual(runner.state, farm_mod.S_CAPTCHA)
+        answerer, saved = self._stub_answerer()
+        try:
+            state, note = runner.step()
+        finally:
+            answerer.last = saved
+        self.assertEqual(state, farm_mod.S_HIRE)
+        self.assertIn('ответ капчи ушёл', note)
+        self.assertEqual(runner.captchas_solved, 1)
+
+    def test_waiting_only_while_no_answer(self):
+        bot, runner = self._runner()
+        runner.on_captcha_json({'o': 1, 'u': 'https://cdn.example/a.png'})
+        state, note = runner.step()
+        self.assertEqual(state, farm_mod.S_CAPTCHA)
+        self.assertIn('решатель ещё не ответил', note)
+
+    def test_server_close_packet_means_passed(self):
+        """{"c": 1} от сервера — проверка закрыта, ждать нечего."""
+        bot, runner = self._runner()
+        runner.on_captcha_json({'c': 1})
+        self.assertTrue(runner._captcha_closed)
+        state, note = runner.step()
+        self.assertEqual(state, farm_mod.S_HIRE)
+        self.assertIn('сервер закрыл', note)
+
+    def test_stale_answer_from_previous_captcha_is_ignored(self):
+        bot, runner = self._runner()
+        from logic.captcha import get_answerer
+        answerer = get_answerer()
+        saved = answerer.last
+        answerer.last = {'sent': True, 'answer': 'old1',
+                         'at': time.time() - 60}
+        runner.on_captcha_json({'o': 1, 'u': 'https://cdn.example/b.png'})
+        try:
+            state, note = runner.step()
+        finally:
+            answerer.last = saved
+        self.assertEqual(state, farm_mod.S_CAPTCHA, 'старый ответ не засчитываем')
+        self.assertIn('не ответил', note)
 
 
 class RecordedMenuAnswerTests(unittest.TestCase):
