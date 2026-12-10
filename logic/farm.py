@@ -8,6 +8,7 @@
          меню "Основное меню"  -> пункт "Начать / Закончить работу"
          меню "Выбор работы"   -> пункт "Сборщик урожая"
          окно "ПРОВЕРКА"       -> капча, решается через logic.captcha
+      -> подтверждение устройства (чат «Вы устроились» или рабочая форма)
       -> точка работы (1188.963, 1267.451, 19.153)
          мини-игра "Сборщик фруктов": тапать яблоки, набрать 5.0 кг
       -> точка сдачи (1189.129, 1313.498, 18.644)
@@ -65,6 +66,15 @@ PICKUP_APPROACH = 1.6
 CAPTCHA_WAIT = 10.0
 # Дедлайн на весь блок меню. После него — не смерть раннера, а перезаход.
 MENU_DEADLINE = 120.0
+# Сколько ждём подтверждения, что бот действительно устроился. Без него
+# ехать на точку сбора нельзя: сервер без работы не начнёт сбор, и бот
+# простоит там весь час.
+HIRE_WAIT = 25.0
+
+# Слова в чате, которыми сервер сообщает об устройстве на работу.
+HIRE_MARKERS = ("устроил", "устроен", "принят на работ", "вы работаете",
+                "теперь вы работ", "начали работ", "сборщик урожая",
+                "сборщиком урожая")
 
 # Состояния
 S_IDLE = "idle"
@@ -79,6 +89,7 @@ S_MINIGAME = "minigame"
 S_TO_DROPOFF = "to_dropoff"
 S_RETRY = "retry"
 S_RESET = "reset"
+S_HIRE = "hire"
 S_DONE = "done"
 S_FAILED = "failed"
 
@@ -120,17 +131,24 @@ def item_text(item) -> str:
     return str(item)
 
 
+def _squash(text) -> str:
+    """Текст без пробелов и регистра — для сравнения пунктов меню."""
+    return re.sub(r"\s+", "", str(text or "").lower())
+
+
 def find_item(items, *needles) -> int | None:
     """Индекс пункта, чей текст содержит любую из подстрок.
 
-    Сравнение регистронезависимое: сервер шлёт то «Начать / Закончить
-    работу», то «НАЧАТЬ РАБОТУ».
+    Пробелы не важны: сервер шлёт то «Начать / Закончить работу», то
+    «Начать/Закончить работу», то «НАЧАТЬ РАБОТУ». Раньше сравнение шло
+    по точной подстроке с пробелами, и первый вариант не находился —
+    бот не нажимал «Начать / Закончить» и уезжал без работы.
     """
-    lowered = [needle.lower() for needle in needles if needle]
+    lowered = [_squash(needle) for needle in needles if needle]
     for index, item in enumerate(items):
-        text = item_text(item).lower()
+        text = _squash(item_text(item))
         for needle in lowered:
-            if needle in text:
+            if needle and needle in text:
                 return index
     return None
 
@@ -167,6 +185,7 @@ class FarmRunner:
         pickup=None,
         answer=None,
         arrive_radius=3.0,
+        hired=None,
     ):
         self.bot = bot
         self.travel = travel
@@ -178,6 +197,9 @@ class FarmRunner:
         # PacketTextSolver, и капча-картинка на ферме не решалась вовсе.
         self.captcha_chain = captcha_chain or captcha_mod.default_chain(log=self.log)
         self.on_minigame = on_minigame
+        # Проверка «бот устроился». Возвращает (bool, чем подтверждено).
+        # Без подтверждения раннер не поедет на точку сбора.
+        self.hired = hired or (lambda: (False, ""))
         self.arrive_radius = float(arrive_radius)
 
         self.state = S_IDLE
@@ -200,6 +222,11 @@ class FarmRunner:
         self._pick_job_at = 0.0
         self._start_sent = False
         self._raw_menu = None
+        self._captcha_json_at = 0.0
+        self._captcha_json = None
+        self._hire_at = 0.0
+        self._hire_events: list = []
+        self.hired_evidence = ""
 
     # ---- события -----------------------------------------------------
 
@@ -218,7 +245,26 @@ class FarmRunner:
         }
         self.menus.append(entry)
         self._raw_menu = payload
+        self._event(f"меню iid 10 (пунктов {len(items)})")
         self.log(f"[farm] меню iid=10: {[item_text(i) for i in items]}")
+
+    def on_captcha_json(self, data):
+        """Капча пришла интерфейсом 26, а не диалогом.
+
+        Такую капчу отвечает общий решатель (logic/captcha.py), но ферма
+        обязана о ней знать: иначе шаг «проверка» считал, что капчи не
+        было, и уходил на точку сбора без работы.
+        """
+        self._captcha_json_at = time.time()
+        self._captcha_json = data if isinstance(data, dict) else {}
+        url = ""
+        if isinstance(self._captcha_json, dict):
+            url = str(self._captcha_json.get("u") or "")[:120]
+        self._event(f"капча iid 26: {url or 'без ссылки'}")
+        self.log(f"[farm] капча пришла интерфейсом 26: {url or 'без ссылки'}")
+        if self.state in (S_PICK_JOB, S_CAPTCHA):
+            self.state = S_CAPTCHA
+            self._captcha_deadline = time.time() + CAPTCHA_WAIT
 
     def on_dialog(self, dialog_id, style, title, info, button1="", button2=""):
         """SA-MP диалог. Меню фермы и капча приходят именно так.
@@ -241,6 +287,7 @@ class FarmRunner:
         self.dialog = entry
         self.dialog_at = time.time()
         self.dialogs.append(entry)
+        self._event(f"диалог {entry['title']!r} (пунктов {len(entry['items'])})")
         self.log(
             f"[farm] диалог id={dialog_id} style={style} title={entry['title']!r} "
             f"пунктов={len(entry['items'])}"
@@ -308,6 +355,43 @@ class FarmRunner:
                     return entry
         return None
 
+    def _fresh_menus(self):
+        """Меню, пришедшие в пределах окна MENU_WAIT, свежие сверху."""
+        now = time.time()
+        fresh = []
+        for source in (self.dialogs, self.menus):
+            while source and now - source[0]["at"] > MENU_WAIT:
+                source.popleft()
+            fresh.extend(entry for entry in source if now - entry["at"] <= MENU_WAIT)
+        fresh.sort(key=lambda entry: entry["at"], reverse=True)
+        return fresh
+
+    # Слова, по которым понятно, что меню фермерское, даже если пункты
+    # переименовали. Нужны, чтобы не принять за него служебное окно.
+    MENU_HINTS = ("меню", "работ", "урожай", "ферм", "нпс", "труд",
+                  "професс", "сбор", "вакан")
+
+    def _peek_any_menu(self, min_items=1, newer_than=None):
+        for entry in self._fresh_menus():
+            if len(entry["items"]) < min_items:
+                continue
+            if newer_than is not None and entry["at"] < newer_than:
+                continue
+            blob = _squash(entry.get("title", ""))
+            blob += " ".join(_squash(item_text(item)) for item in entry["items"])
+            if any(_squash(hint) in blob for hint in self.MENU_HINTS):
+                return entry
+        return None
+
+    def _take_any_menu(self, min_items=1, newer_than=None):
+        entry = self._peek_any_menu(min_items, newer_than)
+        if entry is None:
+            return None
+        for source in (self.dialogs, self.menus):
+            if entry in source:
+                source.remove(entry)
+        return entry
+
     def _answer_menu(self, entry, index) -> bool:
         """Ответить на меню тем транспортом, которым оно пришло."""
         if "dialog_id" in entry:
@@ -335,6 +419,7 @@ class FarmRunner:
         if session is None:
             return False
         text = item_text(items[index]) if 0 <= index < len(items) else ""
+        self.log(f"[farm] ответ меню: r=1 i={text!r} l={index}")
         try:
             return bool(
                 session.send_json(
@@ -397,6 +482,7 @@ class FarmRunner:
             S_TO_DROPOFF: self._step_to_dropoff,
             S_RETRY: self._step_retry,
             S_RESET: self._step_reset,
+            S_HIRE: self._step_hire,
         }.get(self.state)
 
         if handler is None:
@@ -522,6 +608,17 @@ class FarmRunner:
             self.state = S_PICK_START
             return f"меню открылось, пунктов {len(entry['items'])}"
 
+        # Текст пунктов мог измениться. Стоим на пикапе НПС — значит,
+        # открылось именно его меню: разбираем по строкам следующего шага.
+        other = self._peek_any_menu(min_items=max(ITEM_START_WORK, ITEM_JOB_HARVESTER))
+        if other is not None:
+            self._poked = False
+            self._pokes = 0
+            self._pickup_move = None
+            self.state = S_PICK_START
+            return (f"меню без знакомого текста, пунктов {len(other['items'])} — "
+                    f"беру по номерам строк")
+
         if time.time() > self._menu_deadline:
             self.state = S_RETRY
             self._retry_at = time.time() + 5.0
@@ -549,25 +646,52 @@ class FarmRunner:
         ok = self.pickup(self.bot, pid)
         return f"подобрал пикап #{pid} ({dist:.1f}м) -> {ok}, попытка {self._pokes}/{MENU_POKES}"
 
+    def _menu_index(self, entry, row: int, *needles, label="пункт"):
+        """Индекс пункта: по тексту, а если текст не совпал — по номеру строки.
+
+        Номер строки — страховка: на ферме «Начать / Закончить работу»
+        всегда третья строка первого меню, а «Сборщик урожая» — первая
+        строка второго. Если сервер переименует пункт, бот всё равно
+        нажмёт нужную строку и напишет об этом в лог.
+        """
+        items = entry["items"]
+        index = find_item(items, *needles)
+        if index is not None:
+            return index
+        index = int(row) - 1
+        if 0 <= index < len(items):
+            self.log(f"[farm] {label}: знакомого текста нет, жму строку "
+                     f"#{row} из {len(items)}: {[item_text(i) for i in items]}")
+            return index
+        return None
+
     def _step_pick_start(self):
         entry = self._take_menu(MENU_START_WORK, MENU_START_WORK_ALT)
         if entry is None:
+            entry = self._take_any_menu(min_items=ITEM_START_WORK)
+        if entry is None:
             self.state = S_WAIT_MENU
             return "меню 'Основное меню' пропало — заново открываю"
-        index = find_item(entry["items"], MENU_START_WORK, MENU_START_WORK_ALT)
+        index = self._menu_index(entry, ITEM_START_WORK,
+                                 MENU_START_WORK, MENU_START_WORK_ALT,
+                                 label="Начать / Закончить работу")
         if index is None:
             self.state = S_RETRY
             self._retry_at = time.time() + 5.0
-            return f"в меню нет пункта про работу: {[item_text(i) for i in entry['items']]}"
+            return f"меню без нужной строки: {[item_text(i) for i in entry['items']]}"
         ok = self._answer_menu(entry, index)
         if not ok:
             return "ответ на меню не ушёл, пробую снова"
         self._pick_job_at = time.time()
+        self._hire_events = []
         self.state = S_PICK_JOB
         return f"выбрал пункт #{index + 1} {item_text(entry['items'][index])!r}"
 
     def _step_pick_job(self):
         entry = self._take_menu(MENU_JOB_HARVESTER, MENU_JOB_HARVESTER_ALT)
+        if entry is None:
+            entry = self._take_any_menu(min_items=ITEM_JOB_HARVESTER,
+                                        newer_than=getattr(self, "_pick_job_at", 0))
         if entry is None:
             # Сервер не обязан присылать второе меню. После «Начать работу»
             # он может сразу открыть проверку или вообще ничего не прислать
@@ -578,14 +702,21 @@ class FarmRunner:
                 self.state = S_CAPTCHA
                 return "второго меню нет, но пришла проверка"
             if time.time() - self._pick_job_at > MENU_WAIT:
-                self.state = S_TO_WORK
-                return "второго меню не было — считаю, что работа начата"
+                # Раньше здесь стояло «считаю, что работа начата» и бот
+                # уезжал на ферму без профессии. Без второго меню и без
+                # проверки доказательств нет — повторяем блок заново.
+                self.state = S_RETRY
+                self._retry_at = time.time() + 2.0
+                return ("второго меню нет — работу не начали, "
+                        "повторяю блок меню")
             return "жду меню 'Выбор работы'"
-        index = find_item(entry["items"], MENU_JOB_HARVESTER, MENU_JOB_HARVESTER_ALT)
+        index = self._menu_index(entry, ITEM_JOB_HARVESTER,
+                                 MENU_JOB_HARVESTER, MENU_JOB_HARVESTER_ALT,
+                                 label="Сборщик урожая")
         if index is None:
             self.state = S_RETRY
             self._retry_at = time.time() + 5.0
-            return f"нет пункта 'Сборщик урожая': {[item_text(i) for i in entry['items']]}"
+            return f"меню без 'Сборщик урожая': {[item_text(i) for i in entry['items']]}"
         ok = self._answer_menu(entry, index)
         if not ok:
             return "ответ на меню не ушёл, пробую снова"
@@ -593,15 +724,101 @@ class FarmRunner:
         self.state = S_CAPTCHA
         return f"выбрал пункт #{index + 1} {item_text(entry['items'][index])!r}"
 
-    def _step_captcha(self):
+    def _event(self, text):
+        """Запомнить событие блока устройства для разбора в логе."""
+        self._hire_events.append((time.time(), str(text)[:120]))
+        del self._hire_events[:-12]
+
+    def _hire_timeline(self):
+        if not self._hire_events:
+            return 'событий не было'
+        started = self._hire_events[0][0]
+        return '; '.join(f'+{at - started:.1f}с {text}'
+                         for at, text in self._hire_events)
+
+    def _captcha_json_answer(self):
+        """Ответ, который общий решатель уже отправил в интерфейс 26.
+
+        Возвращает (был_ли_ответ, текст). Ферма не отправляет второй раз:
+        на капчу нужен ровно один ответ, повторный сервер считает ошибкой.
+        """
+        try:
+            from logic.captcha import get_answerer
+            answerer = get_answerer()
+        except Exception:
+            return False, ""
+        last = getattr(answerer, "last", None)
+        if not isinstance(last, dict) or not last.get("sent"):
+            return False, ""
+        sent_at = float(last.get("at") or 0.0)
+        if sent_at and self._captcha_json_at and sent_at < self._captcha_json_at - 2.0:
+            return False, ""
+        return True, str(last.get("answer") or "")
+
+    def _captcha_dialog(self):
+        """Свежий диалог проверки.
+
+        Заголовок не единственный признак: сервер вправе назвать окно
+        иначе. Поэтому вторым проходом берём самый свежий диалог и
+        спрашиваем у from_dialog, капча это или нет.
+        """
         dlg = self._fresh_dialog(CAPTCHA_TITLE, window=120.0)
+        if dlg is not None:
+            return dlg
+        if not self.dialog or time.time() - self.dialog_at > 120.0:
+            return None
+        probe = self.dialog
+        challenge = captcha_mod.from_dialog(
+            probe["dialog_id"], probe["title"], probe["info"],
+            probe["button1"], probe["button2"])
+        if challenge is None:
+            return None
+        self.log(f"[farm] капча в диалоге без слова ПРОВЕРКА: {probe['title']!r}")
+        return probe
+
+    def _manual_pending(self) -> bool:
+        """Человек ещё не ответил на капчу в Telegram.
+
+        Пока ждём его, окно проверки продлеваем: иначе таймаут в 10 с
+        убивал живую капчу, которую человек как раз печатает.
+        """
+        try:
+            from logic import captcha_manual
+            return captcha_manual.pending_count() > 0
+        except Exception:
+            return False
+
+    def _step_captcha(self):
+        dlg = self._captcha_dialog()
         if dlg is None:
             # Капча приходит с задержкой. Раньше бот уходил на работу сразу
             # после ответа на "Выбор работы" и проверку не проходил.
+            if self._manual_pending():
+                self._captcha_deadline = time.time() + CAPTCHA_WAIT
+                return "жду ответ человека на капчу в Telegram"
             if time.time() < getattr(self, "_captcha_deadline", 0):
+                if self._captcha_json_at:
+                    return "капча iid 26 пришла, жду ответ решателя"
                 return "жду окно проверки"
-            self.state = S_TO_WORK
-            return "капчи не было, иду на работу"
+            answered, text = self._captcha_json_answer()
+            if answered:
+                self.log(f"[farm] капчу iid 26 уже ответил общий решатель: {text!r}")
+                self._captcha_json_at = 0.0
+                self.state = S_HIRE
+                self._hire_at = time.time()
+                return "ответ капчи ушёл, жду подтверждения устройства"
+            if self._captcha_json_at:
+                self.state = S_RETRY
+                self._retry_at = time.time() + 3.0
+                self._captcha_json_at = 0.0
+                return "капча iid 26 без ответа — повторяю блок"
+            # Капчи не было вовсе. Раньше здесь стоял переход на работу, и
+            # бот уезжал на ферму без устройства: рабочая форма не
+            # появлялась, сбор не начинался. Теперь ждём подтверждения
+            # устройства, а не молча едем.
+            self.state = S_HIRE
+            self._hire_at = time.time()
+            return "капчи не было, жду подтверждения устройства"
 
         if self.challenge is None:
             self.challenge = captcha_mod.from_dialog(
@@ -619,12 +836,37 @@ class FarmRunner:
             self._retry_at = time.time() + 5.0
             return f"капчу не решил: {self.challenge!r}"
 
-        self._answer(dlg["dialog_id"], 1, 0, answer)
-        self.log(f"[farm] капча решена ({self.challenge.solved_by}): {answer}")
+        ok = self._answer(dlg["dialog_id"], 1, 0, answer)
+        self.log(f"[farm] капча решена ({self.challenge.solved_by}): {answer}, "
+                 f"ответ ушёл -> {ok}")
         # Без сброса на втором цикле уходил код с прошлого круга.
         self.challenge = None
-        self.state = S_TO_WORK
-        return f"отправил ответ капчи {answer!r}"
+        self.state = S_HIRE
+        self._hire_at = time.time()
+        return f"отправил ответ капчи {answer!r}, жду устройства"
+
+    def _step_hire(self):
+        """Ждём подтверждения, что бот действительно устроился.
+
+        Пока его нет — на точку сбора не едем: без работы сервер сбор не
+        начнёт, и бот простоит там весь час. В лог пишется, чем именно
+        подтвердилось устройство.
+        """
+        ok, evidence = self.hired()
+        if ok:
+            self.hired_evidence = evidence or 'подтверждено'
+            self.log(f"[farm] устроился: {self.hired_evidence}")
+            self.state = S_TO_WORK
+            return f"устроился ({evidence or 'подтверждено'}) — иду на точку сбора"
+        waited = time.time() - self._hire_at
+        if waited > HIRE_WAIT:
+            self.state = S_RETRY
+            self._retry_at = time.time() + 3.0
+            timeline = self._hire_timeline()
+            self.log(f"[farm] устройство не подтвердилось, что пришло: {timeline}")
+            return (f"устройство не подтвердилось за {waited:.0f} с "
+                    f"(ни чата, ни рабочей формы) — повторяю блок")
+        return f"жду подтверждения устройства ({waited:.0f} с)"
 
     def _step_to_work(self):
         note = self._goto(FARM_WORK, "точку работы")
@@ -675,6 +917,7 @@ class FarmRunner:
             "menu": (self.dialogs[-1]["title"] if self.dialogs else None),
             "dialog": (self.dialog or {}).get("title"),
             "captcha": repr(self.challenge) if self.challenge else None,
+            "hired": self.hired_evidence or None,
         }
 
 

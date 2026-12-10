@@ -5,8 +5,8 @@ import threading
 import time
 
 from logic.bot_tasks import BaseTask
-from logic.farm import (FarmRunner, FARM_WORK, S_TO_WORK, S_MINIGAME, S_TO_DROPOFF,
-                        S_RETRY, S_IDLE)
+from logic.farm import (FarmRunner, FARM_WORK, HIRE_MARKERS, S_TO_WORK, S_MINIGAME,
+                        S_TO_DROPOFF, S_HIRE, S_RETRY, S_IDLE)
 from logic import immortal
 
 _APPLE = b'gui:fruitpickerapple'
@@ -35,7 +35,7 @@ class FarmTask(BaseTask):
         super().__init__(bot_instance)
         self.name = 'Сборщик урожая'
         self.runner = FarmRunner(self.bot, travel=self._travel, log=self.bot.add_log,
-                                 on_minigame=self._minigame)
+                                 on_minigame=self._minigame, hired=self._hired)
         self._lock = threading.RLock()
         self._work_started = None
         self._checkpoint = None
@@ -46,6 +46,9 @@ class FarmTask(BaseTask):
         self._apple_count = 0
         self._target_kg = 5.0
         self._timer = None
+        # Подтверждение устройства: без него раннер не едет на точку сбора.
+        self._hired_at = 0.0
+        self._hire_text = ""
 
     def _position(self):
         try:
@@ -259,6 +262,16 @@ class FarmTask(BaseTask):
     def on_receive_json(self, interface_id, data):
         if not self.running or not isinstance(data, dict):
             return
+        if interface_id == 26:
+            # Капча-картинка. Отвечает общий решатель, но ферма должна
+            # знать, что проверка пришла — иначе уходила на точку сбора
+            # без устройства.
+            self.runner.on_captcha_json(data)
+            return
+        if interface_id == 31:
+            # Мини-игра «Сборщик фруктов» — это и есть рабочая форма.
+            self._mark_hired('открылась рабочая форма (iid 31)')
+            return
         items = data.get('m') or []
         items = items if isinstance(items, list) else [items]
         if interface_id == 10:
@@ -296,7 +309,7 @@ class FarmTask(BaseTask):
             return
 
     def on_receive_rpc(self, rpc_id, payload):
-        if not self.running or self.runner.state not in (S_TO_WORK, S_MINIGAME):
+        if not self.running or self.runner.state not in (S_HIRE, S_TO_WORK, S_MINIGAME):
             return
         if not isinstance(payload, (bytes, bytearray)):
             return
@@ -311,6 +324,7 @@ class FarmTask(BaseTask):
                 with self._lock:
                     self._last_apple_at = time.monotonic()
                     self._apple_count += 1
+                self._mark_hired('пришло яблоко с дерева (сбор идёт)')
                 self.bot.add_log(f'[ФЕРМА] Яблоко {apple_id:#x}: отправлен сбор')
             except Exception as exc:
                 self.bot.add_log(f'[ФЕРМА] Ошибка сбора яблока: {exc}')
@@ -327,8 +341,37 @@ class FarmTask(BaseTask):
                         with self._lock:
                             self.runner.kg = kg
                             self._target_kg = target
+                        # Эта же форма появляется только после устройства:
+                        # до работы сервер её не шлёт.
+                        self._mark_hired(f'рабочая форма {kg:g}/{target:g} кг')
                 except ValueError:
                     pass
+
+    def _hired(self):
+        """Устроился ли бот. Возвращает (да/нет, чем подтверждено)."""
+        with self._lock:
+            if self._hired_at:
+                return True, self._hire_text
+        return False, ""
+
+    def _mark_hired(self, text):
+        with self._lock:
+            if self._hired_at:
+                return
+            self._hired_at = time.time()
+            self._hire_text = str(text)[:160]
+        self.bot.add_log(f'[ФЕРМА] Устроился: {text}')
+
+    def on_chat_message(self, message):
+        """Устройство на работу сервер подтверждает сообщением в чат."""
+        if not self.running:
+            return
+        text = re.sub(r'\{[0-9a-fA-F]{6}\}', '', str(message or ''))
+        lowered = text.lower()
+        for marker in HIRE_MARKERS:
+            if marker in lowered:
+                self._mark_hired(text.strip()[:160])
+                return
 
     def _minigame(self, runner):
         with self._lock:

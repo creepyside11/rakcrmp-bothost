@@ -86,14 +86,18 @@ class FakeBot:
         self.api = FakeApi(pos)
 
 
-def make_runner(bot, travelled=None):
+def make_runner(bot, travelled=None, hired=True):
     moves = travelled if travelled is not None else []
 
     def travel(b, target):
         moves.append(target)
         b.api.pos = target
 
-    runner = farm_mod.FarmRunner(bot, travel=travel, log=lambda m: None)
+    def hired_check():
+        return (True, 'тест: чат «Вы устроились»') if hired else (False, '')
+
+    runner = farm_mod.FarmRunner(bot, travel=travel, log=lambda m: None,
+                                 hired=hired_check)
     runner.arrive_radius = 50.0  # на тесте не гоняем телепорт по карте
     return runner, moves
 
@@ -203,19 +207,54 @@ class FarmMenuFlowTests(unittest.TestCase):
         # Сразу — ждём, сервер присылает второе меню с задержкой.
         self.assertEqual(state, farm_mod.S_PICK_JOB)
 
-    def test_missing_job_menu_means_work_started(self):
-        """Нет второго меню и нет капчи — работа уже начата, идём работать.
+    def test_missing_job_menu_means_no_job_and_retries(self):
+        """Нет второго меню и нет капчи — работу не начали, повторяем.
 
-        Раньше этот случай уводил в retry и заново дёргал
-        «Начать / Закончить», выключая только что начатую работу.
+        Раньше бот верил, что работа начата, и уезжал на ферму без
+        профессии: в логе оставалось «второго меню не было», а на деле
+        он просто не нажал «Сборщик урожая».
         """
         bot = FakeBot()
         runner, _ = make_runner(bot)
         open_main_menu(runner)
         runner.step()
         runner._pick_job_at = time.time() - farm_mod.MENU_WAIT - 1
+        state, note = runner.step()
+        self.assertEqual(state, farm_mod.S_RETRY)
+        self.assertIn('не начали', note)
+
+    def test_start_work_row_is_pressed_when_text_differs(self):
+        """Текст пункта не совпал — жмём третью строку первого меню."""
+        bot = FakeBot()
+        runner, _ = make_runner(bot)
+        runner.start()
+        runner.step()
+        runner.step()
+        runner.on_dialog(0, 5, "Основное меню", "Работы\nСтатистика\nТрудоустройство\nМагазин",
+                         "Выбрать", "Закрыть")
+        state, _ = runner.step()  # wait_menu -> pick_start
+        self.assertEqual(state, farm_mod.S_PICK_START)
+        state, _ = runner.step()  # pick_start -> pick_job
+        self.assertEqual(state, farm_mod.S_PICK_JOB)
+        self.assertEqual(bot.session.answers[-1]['item'], 2,
+                         'должна уйти третья строка (индекс 2)')
+
+    def test_harvester_row_is_pressed_when_text_differs(self):
+        """Второе меню без знакомого текста — жмём первую строку."""
+        bot = FakeBot()
+        runner, _ = make_runner(bot)
+        open_main_menu(runner)
+        runner.step()
+        runner.on_dialog(0, 3, "Выбор работы", "Вакансии\nФрукты\nОвощи", "Готово", "")
         state, _ = runner.step()
-        self.assertEqual(state, farm_mod.S_TO_WORK)
+        self.assertEqual(state, farm_mod.S_CAPTCHA)
+        self.assertEqual(bot.session.answers[-1]['item'], 0,
+                         'должна уйти первая строка (индекс 0)')
+
+    def test_menu_text_ignores_spaces(self):
+        """«Начать/Закончить» и «Начать / Закончить» — один и тот же пункт."""
+        items = ["Статистика", "Начать/Закончить работу"]
+        self.assertEqual(farm_mod.find_item(items, "Начать / Закончить"), 1)
 
     def test_captcha_without_job_menu_goes_to_captcha(self):
         bot = FakeBot()
@@ -351,16 +390,21 @@ class FarmCaptchaTests(unittest.TestCase):
                          "Готово", "")
         state, _ = runner.step()
         self.assertEqual(seen, [farm_mod.captcha_mod.KIND_IMAGE_URL])
-        self.assertEqual(state, farm_mod.S_TO_WORK)
+        # После ответа на капчу сначала подтверждение устройства, потом работа.
+        self.assertEqual(state, farm_mod.S_HIRE)
         self.assertEqual(bot.session.answers[-1]["text"], "ab12")
+        state, _ = runner.step()
+        self.assertEqual(state, farm_mod.S_TO_WORK)
 
     def test_captcha_with_text_is_solved_from_packet(self):
         bot, runner = self._runner_at_captcha()
         runner.on_dialog(0, 3, "ПРОВЕРКА", "tdHx", "Готово", "")
         state, note = runner.step()
-        self.assertEqual(state, farm_mod.S_TO_WORK)
+        self.assertEqual(state, farm_mod.S_HIRE)
         self.assertEqual(bot.session.answers[-1]["text"], "tdHx")
         self.assertIn("tdHx", note)
+        state, _ = runner.step()
+        self.assertEqual(state, farm_mod.S_TO_WORK)
 
     def test_captcha_challenge_is_reset_between_cycles(self):
         """На втором круге не должен уходить код с прошлого."""
@@ -380,14 +424,135 @@ class FarmCaptchaTests(unittest.TestCase):
         state, _ = runner.step()
         self.assertEqual(state, farm_mod.S_RETRY)
 
-    def test_no_captcha_waits_for_window_then_goes_to_work(self):
+    def test_no_captcha_waits_for_window_then_waits_for_hire(self):
         """Капча приходит с задержкой — сразу уходить на работу нельзя."""
         bot, runner = self._runner_at_captcha()
         state, _ = runner.step()
         self.assertEqual(state, farm_mod.S_CAPTCHA)
         runner._captcha_deadline = time.time() - 1
         state, _ = runner.step()
+        # Капчи не было — но и работы тоже: ждём подтверждения устройства.
+        self.assertEqual(state, farm_mod.S_HIRE)
+        state, note = runner.step()
         self.assertEqual(state, farm_mod.S_TO_WORK)
+        self.assertIn('устроился', note)
+
+    def test_without_hire_confirmation_bot_does_not_travel(self):
+        """Нет подтверждения — на точку сбора не едем, повторяем блок."""
+        bot = FakeBot()
+        runner, moves = make_runner(bot, hired=False)
+        runner.start()
+        runner.step()  # to_farm -> to_npc
+        runner.step()  # to_npc -> wait_menu
+        runner.state = farm_mod.S_HIRE
+        runner._hire_at = time.time() - farm_mod.HIRE_WAIT - 1
+        state, note = runner.step()
+        self.assertEqual(state, farm_mod.S_RETRY)
+        self.assertIn('не подтвердилось', note)
+        self.assertEqual(moves, [], 'без устройства ехать на сбор нельзя')
+
+    def test_hire_confirmation_comes_from_chat(self):
+        """Чат «Вы устроились» — доказательство, и он попадает в лог."""
+        from logic.farm_task import FarmTask
+        logs = []
+
+        class Bot:
+            api = None
+            session = None
+            def add_log(self, message):
+                logs.append(message)
+
+        task = FarmTask.__new__(FarmTask)
+        import threading
+        task._lock = threading.RLock()
+        task.running = True
+        task.bot = Bot()
+        task._hired_at = 0.0
+        task._hire_text = ''
+        task.on_chat_message('{FFFFFF}Вы устроились на работу сборщиком урожая')
+        self.assertTrue(task._hired_at)
+        self.assertTrue(any('Устроился' in line for line in logs))
+
+    def test_hire_marker_ignores_other_chat(self):
+        from logic.farm_task import FarmTask
+        import threading
+
+        class Bot:
+            api = None
+            session = None
+            def add_log(self, message):
+                pass
+
+        task = FarmTask.__new__(FarmTask)
+        task._lock = threading.RLock()
+        task.running = True
+        task.bot = Bot()
+        task._hired_at = 0.0
+        task._hire_text = ''
+        task.on_chat_message('Просто болтовня в общем чате')
+        self.assertFalse(task._hired_at)
+
+
+class HireGateTests(unittest.TestCase):
+    """Устройство подтверждается фактом, а не надеждой."""
+
+    def test_captcha_from_interface_26_is_seen_by_farm(self):
+        """Капча iid 26 больше не «не приходит»: ферма её видит."""
+        bot, runner = self._runner_at_pick_job()
+        runner.on_captcha_json({'o': 1, 'u': 'https://cdn.example/c.png'})
+        self.assertEqual(runner.state, farm_mod.S_CAPTCHA)
+        self.assertIn('капча', runner._hire_timeline())
+
+    def test_captcha_without_check_word_is_still_captcha(self):
+        """Заголовок не «ПРОВЕРКА» — всё равно разбираем как капчу."""
+        bot, runner = self._runner_at_pick_job()
+        runner.on_dialog(0, 3, "Проверка на робота", "tdHx", "Готово", "")
+        runner.step()  # pick_job видит проверку -> captcha
+        state, note = runner.step()
+        self.assertEqual(state, farm_mod.S_HIRE)
+        self.assertEqual(bot.session.answers[-1]["text"], "tdHx")
+
+    def test_answered_interface_captcha_leads_to_hire_wait(self):
+        """Ответ ушёл через общий решатель — ферма ждёт устройство, а не едет."""
+        from logic.captcha import get_answerer
+        bot, runner = self._runner_at_pick_job()
+        runner.on_captcha_json({'o': 1, 'u': 'https://cdn.example/c.png'})
+        runner._captcha_deadline = time.time() - 1
+        answerer = get_answerer()
+        saved = answerer.last
+        answerer.last = {'sent': True, 'answer': 'aB29', 'at': time.time()}
+        try:
+            state, note = runner.step()
+        finally:
+            answerer.last = saved
+        self.assertEqual(state, farm_mod.S_HIRE)
+        self.assertIn('жду подтверждения', note)
+
+    def _runner_at_pick_job(self):
+        bot = FakeBot()
+        runner, _ = make_runner(bot)
+        open_main_menu(runner)
+        runner.step()  # pick_start -> pick_job
+        self.assertEqual(runner.state, farm_mod.S_PICK_JOB)
+        return bot, runner
+
+
+class ManualCaptchaWindowTests(unittest.TestCase):
+    """Ожидание ответа человека не должно убивать капчу таймаутом."""
+
+    def test_pending_manual_answer_extends_deadline(self):
+        from unittest.mock import patch
+        bot = FakeBot()
+        runner, _ = make_runner(bot)
+        open_main_menu(runner)
+        runner.step()
+        runner.on_captcha_json({'o': 1, 'u': 'https://cdn.example/c.png'})
+        runner._captcha_deadline = time.time() - 1
+        with patch.object(farm_mod.FarmRunner, '_manual_pending', return_value=True):
+            state, note = runner.step()
+        self.assertEqual(state, farm_mod.S_CAPTCHA)
+        self.assertIn('Telegram', note)
+        self.assertGreater(runner._captcha_deadline, time.time())
 
 
 class FarmJsonMenuTests(unittest.TestCase):

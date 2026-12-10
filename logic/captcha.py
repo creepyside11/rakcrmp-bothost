@@ -533,7 +533,8 @@ class CaptchaAnswerer:
     def handle(self, session, challenge, *, dry_run=False):
         """Решить и ответить. Возвращает отчёт для логов."""
         report = {"url": "", "answer": None, "sent": False,
-                  "confirmed": False, "error": None}
+                  "confirmed": False, "error": None,
+                  "at": time.time(), "interface_id": CAPTCHA_INTERFACE}
         if challenge is None:
             report["error"] = "не капча"
             return report
@@ -578,6 +579,7 @@ class CaptchaAnswerer:
         else:
             report["error"] = "send_json вернул False"
 
+        report["at"] = time.time()
         self.last = report
         return report
 
