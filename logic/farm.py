@@ -250,6 +250,13 @@ class FarmRunner:
         self._raw_menu = None
         self._captcha_json_at = 0.0
         self._captcha_json = None
+        # Когда ответ на капчу уже ушёл. Всё, что пришло позже, — новая
+        # проверка, её надо решать заново.
+        self._captcha_answered_at = 0.0
+        # Куда вернуться после капчи. Вторая проверка может прийти уже
+        # после устройства, и тогда возвращаемся не в ожидание найма.
+        self._after_captcha = None
+        self.captchas_solved = 0
         self._hire_at = 0.0
         self._hire_events: list = []
         self.hired_evidence = ""
@@ -292,7 +299,12 @@ class FarmRunner:
             url = str(self._captcha_json.get("u") or "")[:120]
         self._event(f"капча iid 26: {url or 'без ссылки'}")
         self.log(f"[farm] капча пришла интерфейсом 26: {url or 'без ссылки'}")
-        if self.state in (S_PICK_JOB, S_CAPTCHA):
+        if self.state not in (S_CAPTCHA, S_IDLE, S_DONE, S_FAILED):
+            # Возвращаться надо туда, где были: проверка может прийти и во
+            # время сбора, и после устройства.
+            self._after_captcha = self.state
+            self.log(f"[farm] после капчи вернусь в {self.state}")
+        if self.state in (S_PICK_JOB, S_MINIGAME, S_TO_WORK, S_HIRE, S_CAPTCHA):
             self.state = S_CAPTCHA
             self._captcha_deadline = time.time() + CAPTCHA_WAIT
 
@@ -846,6 +858,34 @@ class FarmRunner:
                 self.tree_index = index
         return best
 
+    def _captcha_waiting(self) -> bool:
+        """Пришла ли новая проверка: свежий диалог или свежий iid 26.
+
+        После первой капчи сервер может прислать вторую. Раньше бот это не
+        проверял: отвечал один раз и ждал найм, а вторая проверка висела
+        без ответа — работы не было.
+        """
+        if self._captcha_json_at > self._captcha_answered_at:
+            return True
+        dlg = self.dialog
+        if not dlg or "captcha" in dlg.get("title", "").lower():
+            return False
+        if self.dialog_at <= self._captcha_answered_at:
+            return False
+        return captcha_mod.from_dialog(
+            dlg["dialog_id"], dlg["title"], dlg["info"],
+            dlg["button1"], dlg["button2"]) is not None
+
+    def _captcha_exit(self):
+        """Куда идти после ответа на капчу."""
+        target = self._after_captcha
+        self._after_captcha = None
+        # В блоке меню возвращаться некуда: проверка там и есть часть
+        # устройства, поэтому ждём найм. Во время сбора — возвращаемся.
+        if target in (S_TO_WORK, S_MINIGAME, S_TO_DROPOFF):
+            return target
+        return S_HIRE
+
     def _captcha_dialog(self):
         """Свежий диалог проверки.
 
@@ -895,9 +935,13 @@ class FarmRunner:
             if answered:
                 self.log(f"[farm] капчу iid 26 уже ответил общий решатель: {text!r}")
                 self._captcha_json_at = 0.0
-                self.state = S_HIRE
+                self._captcha_answered_at = time.time()
+                self.captchas_solved += 1
+                self.state = self._captcha_exit()
                 self._hire_at = time.time()
-                return "ответ капчи ушёл, жду подтверждения устройства"
+                if self.state == S_HIRE:
+                    return "ответ капчи ушёл, жду подтверждения устройства"
+                return f"ответ капчи ушёл, возвращаюсь в {self.state}"
             if self._captcha_json_at:
                 self.state = S_RETRY
                 self._retry_at = time.time() + 3.0
@@ -907,7 +951,8 @@ class FarmRunner:
             # бот уезжал на ферму без устройства: рабочая форма не
             # появлялась, сбор не начинался. Теперь ждём подтверждения
             # устройства, а не молча едем.
-            self.state = S_HIRE
+            self._captcha_answered_at = time.time()
+            self.state = self._captcha_exit()
             self._hire_at = time.time()
             return "капчи не было, жду подтверждения устройства"
 
@@ -932,9 +977,13 @@ class FarmRunner:
                  f"ответ ушёл -> {ok}")
         # Без сброса на втором цикле уходил код с прошлого круга.
         self.challenge = None
-        self.state = S_HIRE
+        self._captcha_answered_at = time.time()
+        self.captchas_solved += 1
+        self.state = self._captcha_exit()
         self._hire_at = time.time()
-        return f"отправил ответ капчи {answer!r}, жду устройства"
+        if self.state == S_HIRE:
+            return f"отправил ответ капчи {answer!r}, жду устройства"
+        return f"отправил ответ капчи {answer!r}, возвращаюсь в {self.state}"
 
     def _step_hire(self):
         """Ждём подтверждения, что бот действительно устроился.
@@ -943,6 +992,12 @@ class FarmRunner:
         начнёт, и бот простоит там весь час. В лог пишется, чем именно
         подтвердилось устройство.
         """
+        if self._captcha_waiting():
+            self.log("[farm] пришла ещё одна проверка — отвечаю перед наймом")
+            self._after_captcha = S_HIRE
+            self.state = S_CAPTCHA
+            self._captcha_deadline = time.time() + CAPTCHA_WAIT
+            return "вторая проверка, отвечаю"
         ok, evidence = self.hired()
         if ok:
             self.hired_evidence = evidence or 'подтверждено'
@@ -1017,6 +1072,7 @@ class FarmRunner:
             "dialog": (self.dialog or {}).get("title"),
             "captcha": repr(self.challenge) if self.challenge else None,
             "hired": self.hired_evidence or None,
+            "captchas": self.captchas_solved,
         }
 
 

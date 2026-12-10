@@ -563,6 +563,72 @@ class TreeHopTests(unittest.TestCase):
         self.assertTrue(task._hired_at)
 
 
+class SecondCaptchaTests(unittest.TestCase):
+    """После первой капчи может прийти вторая — проверяем всегда."""
+
+    def test_second_captcha_after_answer_is_answered_too(self):
+        bot = FakeBot()
+        runner, _ = make_runner(bot)
+        runner.start()
+        runner.step()
+        runner.step()
+        open_main_menu(runner)
+        runner.step()
+        runner.on_dialog(0, 5, *JOB_MENU)
+        runner.step()                 # ответ на меню -> капча
+        runner.on_dialog(0, 3, "ПРОВЕРКА", "aa11", "Готово", "")
+        state, _ = runner.step()      # первая капча
+        self.assertEqual(state, farm_mod.S_HIRE)
+        # Сервер прислал вторую проверку, пока ждали найм.
+        runner.on_dialog(1, 3, "ПРОВЕРКА", "bb22", "Готово", "")
+        state, note = runner.step()
+        self.assertEqual(state, farm_mod.S_CAPTCHA)
+        self.assertIn('вторая', note)
+        state, _ = runner.step()
+        self.assertEqual(state, farm_mod.S_HIRE)
+        self.assertEqual(bot.session.answers[-1]["text"], "bb22")
+        self.assertEqual(runner.captchas_solved, 2)
+
+    def test_captcha_during_work_returns_to_work(self):
+        bot = FakeBot()
+        runner, _ = make_runner(bot)
+        runner.state = farm_mod.S_MINIGAME
+        runner.minigame_started_at = time.time()
+        runner.on_minigame = lambda r: False
+        runner.on_captcha_json({'o': 1, 'u': 'https://cdn.example/x.png'})
+        self.assertEqual(runner.state, farm_mod.S_CAPTCHA)
+        self.assertEqual(runner._after_captcha, farm_mod.S_MINIGAME)
+        runner._captcha_deadline = time.time() - 1
+        from logic.captcha import get_answerer
+        answerer = get_answerer()
+        saved = answerer.last
+        answerer.last = {'sent': True, 'answer': 'cc33', 'at': time.time()}
+        try:
+            state, note = runner.step()
+        finally:
+            answerer.last = saved
+        self.assertIn('возвращаюсь', note)
+        self.assertEqual(state, farm_mod.S_MINIGAME)
+
+    def test_answered_captcha_is_not_counted_twice(self):
+        bot, runner = self._at_hire()
+        runner._captcha_answered_at = time.time()
+        self.assertFalse(runner._captcha_waiting())
+
+    def test_old_dialog_after_answer_is_not_new_captcha(self):
+        bot, runner = self._at_hire()
+        runner.on_dialog(0, 3, "ПРОВЕРКА", "aa11", "Готово", "")
+        runner._captcha_answered_at = time.time() + 1
+        self.assertFalse(runner._captcha_waiting())
+
+    def _at_hire(self):
+        bot = FakeBot()
+        runner, _ = make_runner(bot)
+        runner.state = farm_mod.S_HIRE
+        runner._hire_at = time.time()
+        return bot, runner
+
+
 class RecordedMenuAnswerTests(unittest.TestCase):
     """Ответы на меню сверены с живой записью 10.12 (ферма).
 

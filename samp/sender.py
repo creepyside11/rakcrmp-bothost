@@ -125,6 +125,17 @@ class PacketSender:
             rpc_name=rpc_name,
         )
 
+        # Трассировка до отправки: если пакет не дошёл, в буфере всё равно
+        # видно, что бот его отправлял и с каким телом.
+        try:
+            from logic import packet_trace
+            packet_trace.record(
+                "out", self._session, payload,
+                name=packet_name or rpc_name,
+            )
+        except Exception:
+            pass
+
         self._session.protocol.send_with_header(
             payload,
             reliability,

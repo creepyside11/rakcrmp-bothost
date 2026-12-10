@@ -948,6 +948,38 @@ class TelegramBotController:
         "done": "на точке",
     }
 
+    def _packet_trace_text(self, b, direction: str, limit: int = 40) -> str:
+        """Расшифрованные пакеты BR для кнопки «Трафик».
+
+        По ним видно, дошёл ли ответ на меню и на капчу: если исходящий
+        ``iid 10`` есть, а входящего меню нет — сервер ответ не принял.
+        """
+        from logic import packet_trace
+
+        names = {"all": "все", "in": "входящие", "out": "исходящие"}
+        shown = direction if direction in names else "all"
+        session = getattr(b, "session", None)
+        counts = packet_trace.counts(session)
+        entries = packet_trace.snapshot(
+            session, None if shown == "all" else shown, limit)
+        head = (f"<b>📡 Трафик BR #{b.bot_id} "
+                f"[{html.escape(str(b.nickname))}]</b>\n"
+                f"<i>{names[shown]}</i> · в буфере 📥 {counts['in']} / "
+                f"📤 {counts['out']}")
+        if not entries:
+            return head + "\n\nПусто: бот не подключён или буфер очищен."
+        rows = []
+        for entry in entries:
+            stamp = time.strftime("%H:%M:%S", time.localtime(entry["at"]))
+            arrow = "📥" if entry["dir"] == "in" else "📤"
+            body = html.escape(entry["text"] or f"{entry['size']} байт")
+            rows.append(f"{stamp} {arrow} <b>{html.escape(entry['label'])}</b>\n"
+                        f"<code>{body[:240]}</code>")
+        text = head + "\n\n" + "\n".join(rows)
+        if len(text) > 3900:
+            text = text[:3900].rsplit("\n", 1)[0] + "\n…обрезано"
+        return text
+
     def _coords_line(self, b) -> str:
         """Текущие координаты бота. Раньше их не было видно нигде, кроме
         панели, и понять, идёт бот на ферму или стоит, было нельзя."""
@@ -1097,8 +1129,14 @@ class TelegramBotController:
             btn = types.InlineKeyboardButton(
                 "▶️ Запустить", callback_data=f"bot_start:{bid}:{page}", style="success")
 
-        markup.row(btn, types.InlineKeyboardButton(
-            "📜 Логи", callback_data=f"bot_logs:{bid}:{page}", style="primary"))
+        markup.row(
+            btn,
+            types.InlineKeyboardButton(
+                "📜 Логи", callback_data=f"bot_logs:{bid}:{page}", style="primary"),
+            types.InlineKeyboardButton(
+                "📡 Трафик BR", callback_data=f"bot_packets:{bid}:{page}:all",
+                style="primary"),
+        )
         markup.row(types.InlineKeyboardButton("🧩 Lua", callback_data=f"lua_account:{bid}:{page}", style="primary"), types.InlineKeyboardButton("⚙️ Настройки аккаунта", callback_data=f"account_settings:{bid}:{page}", style="primary"))
         markup.row(
             types.InlineKeyboardButton("🔄 Обновить статы (/mm)",
@@ -2379,6 +2417,67 @@ class TelegramBotController:
                 self.bot.answer_callback_query(call.id, f"Бот #{bid} удален.")
                 call.data = f"page:{page}"
                 handle_callbacks(call)
+
+            elif data.startswith("bot_packets:"):
+                _, bid_s, page_s, direction = data.split(":")
+                bid = int(bid_s)
+                page = int(page_s)
+                with self.manager._lock:
+                    b = self.manager.bots.get(bid)
+                if not b:
+                    self.bot.answer_callback_query(call.id, "Бот не найден!")
+                    return
+                text = self._packet_trace_text(b, direction)
+                markup = types.InlineKeyboardMarkup(row_width=3)
+                markup.row(
+                    types.InlineKeyboardButton(
+                        "Всё", callback_data=f"bot_packets:{bid}:{page}:all",
+                        style="primary"),
+                    types.InlineKeyboardButton(
+                        "📥 Входящие",
+                        callback_data=f"bot_packets:{bid}:{page}:in",
+                        style="primary"),
+                    types.InlineKeyboardButton(
+                        "📤 Исходящие",
+                        callback_data=f"bot_packets:{bid}:{page}:out",
+                        style="primary"),
+                )
+                markup.row(
+                    types.InlineKeyboardButton(
+                        "🔄 Обновить",
+                        callback_data=f"bot_packets:{bid}:{page}:{direction}",
+                        style="success"),
+                    types.InlineKeyboardButton(
+                        "🧹 Очистить",
+                        callback_data=f"bot_packets_clear:{bid}:{page}:{direction}",
+                        style="danger"),
+                )
+                markup.row(types.InlineKeyboardButton(
+                    "⬅️ Назад к боту", callback_data=f"bot_view:{bid}:{page}",
+                    style="primary"))
+                try:
+                    self.bot.edit_message_text(
+                        text, chat_id=chat_id, message_id=message_id,
+                        reply_markup=markup, parse_mode="HTML")
+                except Exception:
+                    try:
+                        self.bot.send_message(chat_id, text, reply_markup=markup,
+                                              parse_mode="HTML")
+                    except Exception:
+                        pass
+                self.bot.answer_callback_query(call.id)
+                return
+
+            elif data.startswith("bot_packets_clear:"):
+                _, bid_s, page_s, direction = data.split(":")
+                bid = int(bid_s)
+                page = int(page_s)
+                with self.manager._lock:
+                    b = self.manager.bots.get(bid)
+                if b:
+                    from logic import packet_trace
+                    packet_trace.clear(getattr(b, "session", None))
+                self.bot.answer_callback_query(call.id, "Буфер очищен")
 
             elif data.startswith(("bot_logs:", "bot_lua_logs:")):
                 kind, bid_s, page_s = data.split(":")

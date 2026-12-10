@@ -498,6 +498,12 @@ class SampPacketHandler:
         result["_ordering_index"] = raknet_packet.get("ordering_index")
 
     def _emit_receive_event(self, body: bytes) -> None:
+        try:
+            from logic import packet_trace
+            packet_trace.record("in", self.session, body)
+        except Exception:
+            pass
+
         packet_id = body[0] if body else None
         payload = body[1:] if body else b""
 

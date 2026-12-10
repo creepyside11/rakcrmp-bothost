@@ -738,6 +738,7 @@ function showBotDetails(bot) {
       <button type="button" class="btn" data-detail="proxy">Сменить прокси</button>
       <button type="button" class="btn" data-detail="world">В мир</button>
       <button type="button" class="btn" data-detail="logs">Все логи</button>
+      <button type="button" class="btn" data-detail="packets">Трафик BR</button>
       <button type="button" class="btn" data-detail="more">Ещё</button>
       <a class="btn" href="/manual.html?${esc(manual.toString())}">Управлять вручную <span aria-hidden="true">›</span></a>
     </div>
@@ -750,9 +751,86 @@ function showBotDetails(bot) {
       const current = S.bots.find(item => item.id === bot.id);
       if (!current) return;
       if (button.dataset.detail === 'logs') showAccountLogs(current);
+      else if (button.dataset.detail === 'packets') showPacketTrace(current);
       else onBotAction(current, button.dataset.detail);
     };
   }
+}
+
+function showPacketTrace(bot) {
+  let direction = 'all';
+  const sheet = openSheet('Трафик BR · ' + (bot.nickname || '#' + bot.id), `
+    <p class="muted">${esc(bot.server || 'Сервер не задан')} · #${esc(bot.id)} — расшифрованные пакеты, новые сверху</p>
+    <div class="journal-tools">
+      <div class="seg" role="group" aria-label="Направление пакетов">
+        <button type="button" class="btn" data-dir="all" aria-pressed="true">Все</button>
+        <button type="button" class="btn" data-dir="in" aria-pressed="false">Входящие</button>
+        <button type="button" class="btn" data-dir="out" aria-pressed="false">Исходящие</button>
+      </div>
+      <button type="button" class="btn" data-pkt-refresh>Обновить</button>
+    </div>
+    <label class="journal-auto"><input type="checkbox" data-pkt-auto checked> Обновлять автоматически</label>
+    <p class="muted journal-status" data-pkt-status role="status">Загружаю пакеты…</p>
+    <ol class="detail-log account-journal packet-journal" data-pkt-list tabindex="0" aria-label="Пакеты BR" hidden></ol>
+    <p class="muted" data-pkt-empty hidden></p>
+    <div class="btn-row"><button type="button" class="btn" data-pkt-clear>Очистить</button></div>
+  `);
+  const list = $('[data-pkt-list]', sheet);
+  const status = $('[data-pkt-status]', sheet);
+  const empty = $('[data-pkt-empty]', sheet);
+  const auto = $('[data-pkt-auto]', sheet);
+  const refresh = $('[data-pkt-refresh]', sheet);
+  const controller = new AbortController();
+  let pending = false; let updatedAt = '';
+
+  const paintPressed = () => {
+    for (const button of $$('[data-dir]', sheet)) {
+      button.setAttribute('aria-pressed', String(button.dataset.dir === direction));
+    }
+  };
+
+  async function load() {
+    if (pending || controller.signal.aborted) return;
+    pending = true; refresh.disabled = true;
+    try {
+      const response = await api('packet_trace', { id: bot.id, direction, limit: 80 }, controller.signal);
+      if (controller.signal.aborted) return;
+      const result = response.result || {};
+      const entries = (result.entries || []).filter(Boolean);
+      const counts = result.counts || {};
+      list.innerHTML = entries.map(entry => {
+        const arrow = entry.dir === 'in' ? '📥' : '📤';
+        return `<li><span class="pkt-time">${esc(entry.at)}</span> ${arrow} <b>${esc(entry.label)}</b> <span class="pkt-body">${esc(entry.text)}</span></li>`;
+      }).join('');
+      list.hidden = entries.length === 0;
+      empty.hidden = entries.length > 0;
+      empty.textContent = 'Пакетов пока нет: бот не подключён к серверу.';
+      updatedAt = new Date().toLocaleTimeString('ru-RU');
+      status.textContent = `${entries.length} пакетов · входящих ${counts.in ?? 0} · исходящих ${counts.out ?? 0} · ${updatedAt}`;
+      status.classList.remove('gate-err');
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      status.textContent = error.message;
+      status.classList.add('gate-err');
+    } finally {
+      pending = false;
+      if (!controller.signal.aborted) { refresh.disabled = false; }
+    }
+  }
+
+  for (const button of $$('[data-dir]', sheet)) {
+    button.onclick = () => { direction = button.dataset.dir; paintPressed(); load(); };
+  }
+  $('[data-pkt-refresh]', sheet).onclick = load;
+  $('[data-pkt-clear]', sheet).onclick = async () => {
+    try { await api('packet_clear', { id: bot.id }); } catch (error) { status.textContent = error.message; }
+    load();
+  };
+  auto.onchange = () => { if (auto.checked) load(); };
+  paintPressed();
+  const timer = setInterval(() => { if (auto.checked && !document.hidden) load(); }, 4000);
+  cleanupSheet = () => { clearInterval(timer); controller.abort(); };
+  load();
 }
 
 function showAccountLogs(bot) {

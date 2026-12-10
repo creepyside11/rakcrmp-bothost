@@ -735,6 +735,41 @@ class WebBridge:
             raise ValueError("подписка не найдена")
         return {"removed": url}
 
+    def _cmd_packet_trace(self, args):
+        """Расшифрованный трафик BR: что ушло и что пришло.
+
+        Отдельная кнопка в панели: по ней видно, дошёл ли ответ на меню и
+        на капчу, и что сервер прислал в ответ.
+        """
+        from logic import packet_trace
+
+        bot = self._manual_bot(args)
+        direction = str(args.get("direction") or "all")
+        if direction not in ("all", "in", "out"):
+            raise ValueError("direction: all, in или out")
+        limit = max(1, min(200, int(args.get("limit", 60))))
+        session = getattr(bot, "session", None)
+        entries = packet_trace.snapshot(
+            session, None if direction == "all" else direction, limit)
+        return {
+            "direction": direction,
+            "counts": packet_trace.counts(session),
+            "entries": [
+                {"at": time.strftime("%H:%M:%S", time.localtime(e["at"])),
+                 "dir": e["dir"], "label": e["label"], "text": e["text"],
+                 "size": e["size"]}
+                for e in entries
+            ],
+            "lines": [packet_trace.line(e) for e in entries],
+        }
+
+    def _cmd_packet_clear(self, args):
+        from logic import packet_trace
+
+        bot = self._manual_bot(args)
+        session = getattr(bot, "session", None)
+        return {"cleared": packet_trace.clear(session)}
+
     def _cmd_settings(self, args):
         settings = getattr(self.manager, "settings", None)
         if settings is None:
