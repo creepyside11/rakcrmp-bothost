@@ -22,6 +22,17 @@
 Пункты меню выбираются по ТЕКСТУ, а не по номеру. Номер — догадка, и она
 уже подводила: пункт "Начать / Закончить работу" меняет смысл на каждом
 цикле, а порядок пунктов сервер может переставить.
+
+Ответ на меню — ВСЕГДА интерфейс 10, даже если меню пришло диалогом.
+Снято с живой записи фермы (PCAPdroid 10.12):
+
+    {"r":1,"i":"#3","l":2}   первое меню, третья строка
+    {"r":1,"i":"#1","l":0}   второе меню, первая строка
+    {"s":"2xLw9","t":0}      ответ на капчу, интерфейс 26
+
+"i" — номер строки с решёткой, а не текст пункта. Ответ диалогом (RPC 62)
+сервер для этих меню игнорирует: бот жал «Начать / Закончить работу»,
+ничего не происходило, второго меню и капчи не было, работы тоже.
 """
 
 from __future__ import annotations
@@ -35,9 +46,23 @@ from . import captcha as captcha_mod
 
 FARM_LOCATION = (1652.665, 1301.039, 12.119)
 FARM_NPC = (1641.672, 1297.149, 12.140)
-FARM_WORK = (1188.963, 1267.451, 19.153)
-FARM_MINIGAME = (1202.184, 1263.875, 20.607)
+
+# Точки яблонь сняты с живой записи фермы (PCAPdroid 10.12): человек стоит
+# на них по 3-4 секунды и собирает. Раньше точка работы была на 17 м в
+# стороне — бот приходил в пустоту и «не видел» деревьев.
+TREE_POINTS = (
+    (1218.98, 1259.06, 20.63),
+    (1211.19, 1259.31, 20.38),
+    (1203.49, 1259.31, 20.25),
+)
+# Первая яблоня от НПС. Старое значение (1188.9, 1267.5) промахивалось.
+FARM_WORK = TREE_POINTS[0]
+FARM_MINIGAME = TREE_POINTS[-1]
 FARM_DROPOFF = (1189.129, 1313.498, 18.644)
+
+# Дерево после сбора уходит на восстановление («До восстановления урожая:
+# N сек.» в подсказке). Если яблок нет столько секунд — идём к соседнему.
+TREE_DWELL = 18.0
 
 # Тексты пунктов. Ищем по подстроке, регистр не важен.
 MENU_START_WORK = "Начать / Закончить"
@@ -63,7 +88,8 @@ MENU_POKES = 8
 PICKUP_APPROACH = 1.6
 # Окно ожидания капчи: сервер присылает её на 100-300мс позже ответа на
 # "Выбор работы". Без окна бот уходил на работу, не пройдя проверку.
-CAPTCHA_WAIT = 10.0
+# В записи 10.12 человек отвечал 15.4 с, так что 10 с мало даже для ИИ.
+CAPTCHA_WAIT = 45.0
 # Дедлайн на весь блок меню. После него — не смерть раннера, а перезаход.
 MENU_DEADLINE = 120.0
 # Сколько ждём подтверждения, что бот действительно устроился. Без него
@@ -227,6 +253,10 @@ class FarmRunner:
         self._hire_at = 0.0
         self._hire_events: list = []
         self.hired_evidence = ""
+        # Тайминги для перехода между деревьями.
+        self.last_apple_at = 0.0
+        self.last_tree_move_at = 0.0
+        self.tree_index = 0
 
     # ---- события -----------------------------------------------------
 
@@ -392,11 +422,48 @@ class FarmRunner:
                 source.remove(entry)
         return entry
 
+    def _menu_token(self, items, index) -> str:
+        """Поле "i" ответа на меню фермы.
+
+        Снято с живой записи (10.12, ферма): клиент отвечает
+        {"r":1,"i":"#3","l":2} и {"r":1,"i":"#1","l":0} — то есть номер
+        строки с решёткой, а не текст пункта. Текст сервер не понимает и
+        меню не закрывает.
+        """
+        row = int(index) + 1
+        item = items[index] if 0 <= index < len(items) else None
+        if isinstance(item, dict):
+            for key in ("i", "id", "s", "v"):
+                value = item.get(key)
+                if isinstance(value, bool):
+                    continue
+                if isinstance(value, str) and value.strip():
+                    return value.strip()
+                if isinstance(value, int):
+                    return str(value)
+        match = re.match(r"\s*#\s*(\d+)", item_text(item))
+        if match:
+            return "#" + match.group(1)
+        return f"#{row}"
+
     def _answer_menu(self, entry, index) -> bool:
-        """Ответить на меню тем транспортом, которым оно пришло."""
+        """Ответ на меню фермы. Всегда интерфейсом 10, даже если меню пришло диалогом.
+
+        Запись 10.12: оба меню фермы пришли SA-MP диалогами (RPC 61), а
+        эталон отвечает интерфейсом 10 — {"r":1,"i":"#3","l":2}. Ответ
+        диалогом (RPC 62) сервер для этих меню игнорирует: бот нажимал
+        «Начать / Закончить работу», ничего не происходило, второго меню
+        и капчи не было, работы тоже.
+        """
+        ok = self.answer(index, entry["items"])
+        if ok:
+            return True
+        # Если интерфейс почему-то не ушёл — пробуем старый путь, чтобы
+        # не потерять меню совсем.
         if "dialog_id" in entry:
+            self.log("[farm] ответ iid 10 не ушёл, пробую ответ диалогом")
             return self._answer(entry["dialog_id"], 1, index)
-        return self.answer(index, entry["items"])
+        return False
 
     def _fresh_dialog(self, title_contains, window=180.0):
         if not self.dialog:
@@ -418,15 +485,15 @@ class FarmRunner:
         session = getattr(self.bot, "session", None)
         if session is None:
             return False
-        text = item_text(items[index]) if 0 <= index < len(items) else ""
-        self.log(f"[farm] ответ меню: r=1 i={text!r} l={index}")
+        token = self._menu_token(items, index)
+        self.log(f"[farm] ответ меню: r=1 i={token!r} l={index}")
         try:
             return bool(
                 session.send_json(
                     10,
                     {
                         "r": 1,
-                        "i": text,
+                        "i": token,
                         "l": int(index),
                     },
                     packet_name="interface_dialog_menu_select",
@@ -755,6 +822,30 @@ class FarmRunner:
             return False, ""
         return True, str(last.get("answer") or "")
 
+    def note_apple(self):
+        """Пришло яблоко — дерево живо, уходить не надо."""
+        self.last_apple_at = time.time()
+
+    def note_tree_move(self):
+        """Уже идём к дереву: свой переход не запускаем, чтобы не дёргаться."""
+        self.last_tree_move_at = time.time()
+
+    def _next_tree(self):
+        """Ближайшая яблоня, кроме той, на которой стоим."""
+        try:
+            pos = self._pos()
+        except Exception:
+            pos = None
+        best, best_dist = FARM_WORK, 1e9
+        for index, point in enumerate(TREE_POINTS):
+            if pos is not None and index == self.tree_index:
+                continue
+            dist = math.dist(pos, point) if pos is not None else 0.0
+            if dist < best_dist:
+                best, best_dist = point, dist
+                self.tree_index = index
+        return best
+
     def _captcha_dialog(self):
         """Свежий диалог проверки.
 
@@ -869,7 +960,7 @@ class FarmRunner:
         return f"жду подтверждения устройства ({waited:.0f} с)"
 
     def _step_to_work(self):
-        note = self._goto(FARM_WORK, "точку работы")
+        note = self._goto(self._next_tree(), "ближайшую яблоню")
         self.state = S_MINIGAME
         self.minigame_started_at = time.time()
         return note
@@ -886,6 +977,14 @@ class FarmRunner:
                 self.state = S_RETRY
                 self._retry_at = time.time() + 10.0
                 return f"нет подтверждения сбора за {elapsed:.0f}с, повторяю"
+            idle = time.time() - max(self.last_apple_at, self.last_tree_move_at,
+                                     self.minigame_started_at)
+            if idle > TREE_DWELL:
+                self.last_tree_move_at = time.time()
+                point = self._next_tree()
+                note = self._goto(point, "соседнюю яблоню")
+                return (f"{note}; на прошлой пусто {idle:.0f}с, "
+                        f"собрано {self.kg:.1f} кг")
             return f"играю, собрано {self.kg:.1f} кг"
 
         if elapsed > 180.0:

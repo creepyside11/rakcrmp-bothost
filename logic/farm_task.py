@@ -12,6 +12,14 @@ from logic import immortal
 _APPLE = b'gui:fruitpickerapple'
 _PROGRESS = re.compile(rb'(\d+(?:[.,]\d+)?)_\s*/_\s*(\d+(?:[.,]\d+)?)')
 
+# Подсказка яблони из живой записи 10.12: «Дерево с яблоками / До
+# восстановления урожая: N сек. / Подойдите ближе чтобы собрать». Она есть
+# только когда бот уже работает, поэтому это ещё одно доказательство
+# устройства.
+TREE_TEXT_MARKERS = ('Дерево с яблоками', 'восстановления урожая')
+_TREE_TEXT_BYTES = tuple(marker.encode('utf-8') for marker in TREE_TEXT_MARKERS)
+_COOLDOWN = re.compile(rb'(\d+)\s*\xd1\x81\xd0\xb5\xd0\xba')
+
 
 class FarmTask(BaseTask):
     DURATION = 3600.0
@@ -311,6 +319,9 @@ class FarmTask(BaseTask):
     def on_receive_rpc(self, rpc_id, payload):
         if not self.running or self.runner.state not in (S_HIRE, S_TO_WORK, S_MINIGAME):
             return
+
+        if any(marker in payload for marker in _TREE_TEXT_BYTES):
+            self._mark_hired('подсказка яблони на экране (работа идёт)')
         if not isinstance(payload, (bytes, bytearray)):
             return
         payload = bytes(payload)
@@ -325,6 +336,7 @@ class FarmTask(BaseTask):
                     self._last_apple_at = time.monotonic()
                     self._apple_count += 1
                 self._mark_hired('пришло яблоко с дерева (сбор идёт)')
+                self.runner.note_apple()
                 self.bot.add_log(f'[ФЕРМА] Яблоко {apple_id:#x}: отправлен сбор')
             except Exception as exc:
                 self.bot.add_log(f'[ФЕРМА] Ошибка сбора яблока: {exc}')
@@ -388,6 +400,7 @@ class FarmTask(BaseTask):
             self._last_move_at = time.monotonic()
             self.bot.add_log('[ФЕРМА] Иду к отметке следующего дерева')
             self._travel(self.bot, checkpoint)
+            runner.note_tree_move()
             runner.minigame_started_at = time.time()
         return False
 

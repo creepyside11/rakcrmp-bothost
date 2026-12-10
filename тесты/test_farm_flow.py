@@ -159,11 +159,14 @@ class FarmMenuFlowTests(unittest.TestCase):
 
         state, _ = runner.step()
         self.assertEqual(state, farm_mod.S_PICK_JOB)
-        self.assertEqual(len(bot.session.answers), 1)
-        answer = bot.session.answers[0]
+        # Меню фермы отвечается интерфейсом 10, не диалогом.
+        self.assertEqual(len(bot.session.json_sent), 1)
+        payload = bot.session.json_sent[0][1]
         # Пункт #3 в списке с нуля — это индекс 2.
-        self.assertEqual(answer["item"], 2)
-        self.assertEqual(answer["response"], 1)
+        self.assertEqual(payload["l"], 2)
+        self.assertEqual(payload["i"], "#3")
+        self.assertEqual(payload["r"], 1)
+        self.assertEqual(bot.session.answers, [])
 
     def test_job_menu_picks_harvester(self):
         bot = FakeBot()
@@ -173,7 +176,8 @@ class FarmMenuFlowTests(unittest.TestCase):
         runner.on_dialog(0, 5, *JOB_MENU)
         state, _ = runner.step()
         self.assertEqual(state, farm_mod.S_CAPTCHA)
-        self.assertEqual(bot.session.answers[-1]["item"], 0)
+        self.assertEqual(bot.session.json_sent[-1][1]["l"], 0)
+        self.assertEqual(bot.session.json_sent[-1][1]["i"], "#1")
 
     def test_job_menu_picks_by_text_not_position(self):
         """Пункты переставили — выбор должен остаться верным."""
@@ -185,7 +189,7 @@ class FarmMenuFlowTests(unittest.TestCase):
         state, _ = runner.step()
         self.assertEqual(state, farm_mod.S_CAPTCHA)
         # «Сборщик урожая» теперь второй строкой -> индекс 1
-        self.assertEqual(bot.session.answers[-1]["item"], 1)
+        self.assertEqual(bot.session.json_sent[-1][1]["l"], 1)
 
     def test_second_menu_survives_being_queued(self):
         """Два меню подряд не должны затирать друг друга."""
@@ -236,7 +240,7 @@ class FarmMenuFlowTests(unittest.TestCase):
         self.assertEqual(state, farm_mod.S_PICK_START)
         state, _ = runner.step()  # pick_start -> pick_job
         self.assertEqual(state, farm_mod.S_PICK_JOB)
-        self.assertEqual(bot.session.answers[-1]['item'], 2,
+        self.assertEqual(bot.session.json_sent[-1][1]['l'], 2,
                          'должна уйти третья строка (индекс 2)')
 
     def test_harvester_row_is_pressed_when_text_differs(self):
@@ -248,7 +252,7 @@ class FarmMenuFlowTests(unittest.TestCase):
         runner.on_dialog(0, 3, "Выбор работы", "Вакансии\nФрукты\nОвощи", "Готово", "")
         state, _ = runner.step()
         self.assertEqual(state, farm_mod.S_CAPTCHA)
-        self.assertEqual(bot.session.answers[-1]['item'], 0,
+        self.assertEqual(bot.session.json_sent[-1][1]['l'], 0,
                          'должна уйти первая строка (индекс 0)')
 
     def test_menu_text_ignores_spaces(self):
@@ -493,6 +497,117 @@ class FarmCaptchaTests(unittest.TestCase):
         self.assertFalse(task._hired_at)
 
 
+class TreeHopTests(unittest.TestCase):
+    """Точки яблонь сняты с записи 10.12; дерево уходит на восстановление."""
+
+    def test_tree_points_match_the_recording(self):
+        self.assertEqual(farm_mod.FARM_WORK, (1218.98, 1259.06, 20.63))
+        self.assertEqual(len(farm_mod.TREE_POINTS), 3)
+        # все три точки лежат вдоль линии деревьев y ~ 1259
+        for _x, y, _z in farm_mod.TREE_POINTS:
+            self.assertAlmostEqual(y, 1259.3, delta=0.5)
+
+    def test_to_work_goes_to_a_tree_not_to_old_point(self):
+        bot = FakeBot()
+        runner, moves = make_runner(bot)
+        runner.start()
+        runner.state = farm_mod.S_TO_WORK
+        runner.step()
+        self.assertIn(moves[-1], farm_mod.TREE_POINTS)
+
+    def test_idle_tree_is_replaced_by_neighbour(self):
+        bot = FakeBot()
+        runner, moves = make_runner(bot)
+        runner.state = farm_mod.S_MINIGAME
+        runner.on_minigame = lambda r: False
+        runner.minigame_started_at = time.time() - farm_mod.TREE_DWELL - 5
+        runner.last_tree_move_at = time.time() - farm_mod.TREE_DWELL - 1
+        runner.tree_index = 0
+        state, note = runner.step()
+        self.assertEqual(state, farm_mod.S_MINIGAME)
+        self.assertIn('яблон', note)
+        self.assertIn(moves[-1], farm_mod.TREE_POINTS)
+        self.assertNotEqual(moves[-1], farm_mod.TREE_POINTS[0])
+
+    def test_fresh_apple_keeps_bot_on_the_tree(self):
+        bot = FakeBot()
+        runner, moves = make_runner(bot)
+        runner.state = farm_mod.S_MINIGAME
+        runner.on_minigame = lambda r: False
+        runner.minigame_started_at = time.time() - 60
+        runner.note_apple()
+        state, _ = runner.step()
+        self.assertEqual(moves, [])
+
+    def test_tree_tooltip_proves_the_job_started(self):
+        """«Дерево с яблоками» на экране бывает только во время работы."""
+        import threading
+        from logic.farm_task import FarmTask
+
+        class Bot:
+            api = None
+            session = None
+            def add_log(self, message):
+                pass
+
+        task = FarmTask.__new__(FarmTask)
+        task._lock = threading.RLock()
+        task.running = True
+        task.bot = Bot()
+        task._hired_at = 0.0
+        task._hire_text = ''
+        task.runner = type('R', (), {'state': farm_mod.S_TO_WORK})()
+        tooltip = ('{24ff53}Дерево с яблоками\n\n{FFFFFF}До восстановления '
+                   'урожая: 14 сек.').encode('utf-8')
+        task.on_receive_rpc(176, tooltip)
+        self.assertTrue(task._hired_at)
+
+
+class RecordedMenuAnswerTests(unittest.TestCase):
+    """Ответы на меню сверены с живой записью 10.12 (ферма).
+
+    В записи клиент отвечает интерфейсом 10, хотя меню пришли диалогами:
+        {"r":1,"i":"#3","l":2}   — третья строка первого меню
+        {"r":1,"i":"#1","l":0}   — первая строка второго меню
+    """
+
+    def test_dialog_menu_is_answered_over_interface_10(self):
+        bot = FakeBot()
+        runner, _ = make_runner(bot)
+        open_main_menu(runner)
+        state, _ = runner.step()
+        self.assertEqual(state, farm_mod.S_PICK_JOB)
+        self.assertTrue(bot.session.json_sent, 'ответ должен уйти интерфейсом 10')
+        self.assertEqual(bot.session.json_sent[-1][0], 10)
+        self.assertEqual(bot.session.answers, [], 'диалогом меню фермы не отвечают')
+
+    def test_answer_payload_matches_the_recording(self):
+        bot = FakeBot()
+        runner, _ = make_runner(bot)
+        open_main_menu(runner)
+        runner.step()
+        self.assertEqual(bot.session.json_sent[-1][1], {"r": 1, "i": "#3", "l": 2})
+        runner.on_dialog(0, 5, *JOB_MENU)
+        runner.step()
+        self.assertEqual(bot.session.json_sent[-1][1], {"r": 1, "i": "#1", "l": 0})
+
+    def test_token_keeps_number_from_item_text(self):
+        items = ["#7\tНачать / Закончить работу", "Ещё"]
+        self.assertEqual(farm_mod.FarmRunner._menu_token(None, items, 0), "#7")
+
+    def test_token_uses_item_id_when_present(self):
+        items = [{"i": "42", "n": "Сборщик урожая"}]
+        self.assertEqual(farm_mod.FarmRunner._menu_token(None, items, 0), "42")
+
+    def test_token_falls_back_to_row_number(self):
+        items = ["Информация", "Статистика", "Начать / Закончить работу"]
+        self.assertEqual(farm_mod.FarmRunner._menu_token(None, items, 2), "#3")
+
+    def test_captcha_wait_covers_human_latency(self):
+        """В записи ответ пришёл через 15.4 с — окно не должно быть короче."""
+        self.assertGreaterEqual(farm_mod.CAPTCHA_WAIT, 20.0)
+
+
 class HireGateTests(unittest.TestCase):
     """Устройство подтверждается фактом, а не надеждой."""
 
@@ -576,7 +691,8 @@ class FarmJsonMenuTests(unittest.TestCase):
         # Формат эталона: {"r":1,"i":"<текст пункта>","l":<индекс>}.
         self.assertEqual(payload["r"], 1)
         self.assertEqual(payload["l"], 1)
-        self.assertEqual(payload["i"], "Начать / Закончить работу")
+        # Номер строки с решёткой, как в живой записи, а не текст пункта.
+        self.assertEqual(payload["i"], "#2")
 
     def test_menu_from_other_interface_is_still_seen(self):
         """Меню фермы ловим и не на iid=10: сервер может сменить канал."""
