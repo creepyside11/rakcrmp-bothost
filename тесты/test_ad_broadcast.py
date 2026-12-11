@@ -276,6 +276,26 @@ class TutorialInterfaceTests(unittest.TestCase):
         task.on_receive_json(13, {"o": 1, "t": 3, "s": None, "b": "нет"})
         self.assertEqual(task._notice, (-1, 0))
 
+    def test_press_uses_the_tutorial_notice_fields(self):
+        """Поздняя чужая всплывашка не должна подменить s у нажатия."""
+        bot, task = self._task()
+        task.CHAIN_GAP = 0.0
+        task.on_receive_json(13, {"o": 1, "t": 3, "i": "Цель изменена", "s": -1, "b": 0})
+        # Следующая всплывашка приходит раньше, чем отработала цепочка.
+        task.on_receive_json(13, {"o": 1, "t": 5, "i": "У Вас есть уведомления", "s": 10, "b": 0})
+        self.assertEqual(task._notice, (10, 0))
+        task._press_notification()
+        self.assertEqual(bot.api.json[-1], (13, {"c": 13, "t": 1, "s": -1, "b": 0}))
+
+    def test_press_stops_at_its_own_cap(self):
+        """Даже если пункт меню не уходит, кнопка не жмётся вечно."""
+        bot, task = self._task()
+        task.CHAIN_GAP = 0.0
+        task.SKIP_TRIES = 2
+        for _ in range(20):
+            task._press_notification()
+        self.assertEqual(len(bot.api.json), 4)
+
     def test_retry_loop_stops_when_server_confirms(self):
         """Сервер снял цель — повторы прекращаются, даже если игроков нет."""
         bot, task = self._task()

@@ -95,9 +95,12 @@ TUTORIAL_MENU_ITEM = "2. Прекратить прохождение"
 TUTORIAL_MENU_INDEX = 1
 
 # Паузы — измеренные расстояния в записи, а не выдуманные числа.
-CINEMATIC_DELAY = (5.0, 6.5)     # 6.68 -> 12.71
-NOTICE_PRESS_DELAY = (2.9, 3.7)  # 12.73 -> 15.99, всплывашка -> нажатие
-MENU_OPEN_DELAY = (5.0, 5.9)     # 15.99 -> 21.42, нажатие -> пункт меню
+CINEMATIC_DELAY = (5.0, 6.5)     # 72.34 -> 78.01
+NOTICE_PRESS_DELAY = (2.9, 3.7)  # 78.03 -> 81.28, всплывашка -> нажатие
+# Нажатие открывает меню на клиенте — сервер в этот момент не присылает
+# ничего (проверено: после нажатия в записи ни одного интерфейса). Значит
+# ждать нечего, а 5.4 с в старой записи — это человек читал меню.
+MENU_OPEN_DELAY = (1.2, 2.0)
 # Запасной путь: если всплывашку не поймали, но цель обучения видна —
 # вся цепочка целиком укладывается в это окно (12.73 -> 21.42).
 SKIP_DELAY = (8.0, 9.5)
@@ -191,6 +194,10 @@ class AdBroadcastTask(BaseTask):
         self._presses = 0
         self._chain_at = 0.0
         self._notice = NOTICE_DEFAULT
+        # Поля именно той всплывашки, что открывает меню обучения. Общие
+        # _notice перезаписываются любой следующей — и нажатие уходило с
+        # чужим s, не закрывая нужное окно.
+        self._tutorial_notice = None
         self._retry_started = False
 
     # --- состояние ----------------------------------------------------
@@ -320,6 +327,7 @@ class AdBroadcastTask(BaseTask):
                 if text and _TUTORIAL_NOTICE.search(text.casefold()):
                     self._tutorial_at = time.monotonic()
                     self._tutorial_seen = True
+                    self._tutorial_notice = self._notice
                     self._say(f"всплывашка «{text}» — жму кнопку и отменяю прохождение")
                     self._later(random.uniform(*self.NOTICE_PRESS_DELAY), self._skip_chain)
                 return
@@ -351,14 +359,17 @@ class AdBroadcastTask(BaseTask):
     def _press_notification(self) -> bool:
         """Нажать кнопку всплывашки — без этого меню обучения не откроется.
 
-        В записи кнопку жмут один раз (15.99) и через 5.4 с выбирают пункт
-        (21.42). Поля s и b повторяют всплывашку: сервер сверяет их с тем,
-        что показывал.
+        В записи кнопку жмут один раз (81.28) и меню открывается сразу —
+        сервер на нажатие не отвечает ничем, окно рисует клиент. Поля s и b
+        повторяют всплывашку: сервер сверяет их с тем, что показывал, и с
+        чужим s нужное окно не закрывается.
         """
         with self._lock:
             if not self._active() or self._tutorial_gone:
                 return False
-            s, b = self._notice or NOTICE_DEFAULT
+            if self._presses >= self.SKIP_TRIES + 2:
+                return False
+            s, b = self._tutorial_notice or self._notice or NOTICE_DEFAULT
             self._presses += 1
         ok = self._json(NOTIFICATION_IID, {"c": 13, "t": 1, "s": int(s), "b": int(b)})
         if ok:
