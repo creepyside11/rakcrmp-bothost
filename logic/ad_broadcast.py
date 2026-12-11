@@ -60,7 +60,7 @@ import threading
 import time
 
 from logic.bot_tasks import BaseTask
-from logic.level_check import _INTRO, _skip_button
+from logic.level_check import _INTRO, _PROTECTED, _skip_button
 from logic.menu import dialog_signature
 from logic.npc_dialog import clean
 from logic.spawn import is_spawned_position
@@ -74,6 +74,28 @@ _TUTORIAL_NOTICE = re.compile(r"цель\s+изменен|прогресс\s+с�
 # Кинематик, который идёт уже после обучения. Его появление — признак того,
 # что отмена сработала.
 _POST_TUTORIAL = re.compile(r"cinematic_intro|после\s+обучен")
+
+
+def _tutorial_button(name, text, buttons):
+    """Кнопка вводного диалога — любая осмысленная, не только «Пропустить».
+
+    Обучение BR идёт диалогами с кнопками «Хорошо», «Далее», «За работу!».
+    Искать среди них «Пропустить» бессмысленно: пока диалог не закрыт,
+    обучение стоит на месте, а пункт меню отмены относится уже не к чему.
+    """
+    context = f"{clean(name).casefold()} {clean(text).casefold()}"
+    if not _INTRO.search(context) or _PROTECTED.search(context):
+        return None
+    pairs = [
+        (int(button["key"]), button.get("type"))
+        for button in buttons or ()
+        if isinstance(button, dict) and str(button.get("key")).isdecimal()
+    ]
+    if not pairs:
+        return None
+    # bt=1 — основная кнопка («Хорошо», «Да», «За работу!»), bt=0 — «Далее».
+    primary = [key for key, kind in pairs if kind == 1]
+    return primary[0] if primary else pairs[0][0]
 
 
 def _as_int(value, fallback: int) -> int:
@@ -460,7 +482,10 @@ class AdBroadcastTask(BaseTask):
                 for button in buttons or ()
                 if isinstance(button, dict) and str(button.get("key")).isdecimal()
             ]
+            # Сначала подписанный пропуск, потом любая кнопка обучения.
             key = _skip_button(name, text, options)
+            if key is None:
+                key = _tutorial_button(name, text, buttons)
             if key is None:
                 return
             now = time.monotonic()
@@ -481,6 +506,12 @@ class AdBroadcastTask(BaseTask):
             if not self._active() or self._verification:
                 return
             choice = _skip_button(title, info, ((1, button1), (0, button2)))
+            if choice is None:
+                # Тот же случай, что и у диалогов НПС: у обучения кнопки
+                # «Хорошо»/«Далее», а не «Пропустить».
+                context = f"{clean(title).casefold()} {clean(info).casefold()}"
+                if _INTRO.search(context) and not _PROTECTED.search(context):
+                    choice = 1
             if choice is None:
                 return
             try:

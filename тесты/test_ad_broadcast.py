@@ -276,6 +276,53 @@ class TutorialInterfaceTests(unittest.TestCase):
         task.on_receive_json(13, {"o": 1, "t": 3, "s": None, "b": "нет"})
         self.assertEqual(task._notice, (-1, 0))
 
+    def test_tutorial_npc_dialog_presses_any_button(self):
+        """«Хорошо» и «Далее» — тоже кнопки обучения, их надо жать."""
+        bot, task = self._task()
+        task.on_npc_dialog(
+            "Дядя Слава | Обучение",
+            "Ну наконец-то ты здесь. Иди, перехвати что-нибудь с дороги.",
+            None,
+            [{"index": 0, "text": "Хорошо", "type": 1, "key": 0}],
+        )
+        self.assertEqual(bot.api.npc, [0])
+
+    def test_tutorial_dialog_advances_on_next(self):
+        """Кнопка «Далее» (bt=0) — тоже продвижение обучения."""
+        bot, task = self._task()
+        task.on_npc_dialog(
+            "Дядя Слава | Обучение",
+            "Слушай, давай-ка ты шуруй в магазин.",
+            None,
+            [{"index": 0, "text": "Далее", "type": 0, "key": 0}],
+        )
+        self.assertEqual(bot.api.npc, [0])
+
+    def test_primary_button_wins_over_danger(self):
+        """Две кнопки — берём основную, а не опасную."""
+        bot, task = self._task()
+        task.on_npc_dialog(
+            "Дядя Слава | Обучение",
+            "Уже хочешь уволиться? Быстро однако...",
+            None,
+            [
+                {"index": 0, "text": "Уволиться", "type": 3, "key": 0},
+                {"index": 1, "text": "Остаться", "type": 1, "key": 1},
+            ],
+        )
+        self.assertEqual(bot.api.npc, [1])
+
+    def test_ordinary_dialog_is_left_alone(self):
+        """Не обучение — не трогаем, там свои обработчики."""
+        bot, task = self._task()
+        task.on_npc_dialog(
+            "Продавец",
+            "Что покупаем?",
+            None,
+            [{"index": 0, "text": "Хорошо", "type": 1, "key": 0}],
+        )
+        self.assertEqual(bot.api.npc, [])
+
     def test_press_uses_the_tutorial_notice_fields(self):
         """Поздняя чужая всплывашка не должна подменить s у нажатия."""
         bot, task = self._task()
