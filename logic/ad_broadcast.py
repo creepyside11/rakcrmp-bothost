@@ -145,6 +145,8 @@ SKIP_MIN_GAP = 3.0
 # Всплывашка и цель обучения приходят одним пакетом, и обе ставят цепочку
 # в очередь. Второй заход в это окно — это дубль, а не повтор.
 CHAIN_GAP = 10.0
+# Сколько ждать закрытия кинематика, прежде чем пробовать скип без него.
+CINEMATIC_WAIT = 12.0
 
 
 class AdBroadcastTask(BaseTask):
@@ -180,6 +182,7 @@ class AdBroadcastTask(BaseTask):
     SKIP_RETRY = SKIP_RETRY
     SKIP_TRIES = SKIP_TRIES
     SKIP_MIN_GAP = SKIP_MIN_GAP
+    CINEMATIC_WAIT = CINEMATIC_WAIT
     CHAIN_GAP = CHAIN_GAP
     # Пункт клиентского меню обучения.
     TUTORIAL_MENU_ITEM = TUTORIAL_MENU_ITEM
@@ -197,6 +200,11 @@ class AdBroadcastTask(BaseTask):
         # Обучение отменено — сервер подтвердил. Пока флага нет, повторы
         # имеют смысл; после — любой повтор это уже мусор в логе.
         self._tutorial_gone = False
+        # Кинематик перекрывает всё окно. Пока он на экране, кнопка
+        # всплывашки и пункт меню уходят в закрытое окно и пропадают.
+        # Событие взведено, когда кинематика нет — тогда ждать нечего.
+        self._cinematic_closed = threading.Event()
+        self._cinematic_closed.set()
         # Какие интерфейсы вообще видели. Нужно для разбора: если маркеров
         # обучения не было, в лог уходит список того, что пришло.
         self._seen_iids = set()
@@ -321,6 +329,7 @@ class AdBroadcastTask(BaseTask):
                     self._note_tutorial_gone(f"пошёл вводный кинематик «{name}»")
                 else:
                     self._tutorial_seen = True
+                self._cinematic_closed.clear()
                 self._say(f"кинематик «{name or 'без имени'}» — закрываю")
                 self._later(random.uniform(*self.CINEMATIC_DELAY), self._close_cinematic)
                 return
@@ -373,6 +382,9 @@ class AdBroadcastTask(BaseTask):
         ok = self._json(CINEMATIC_IID, {"t": 1})
         if ok:
             self._say("кинематик закрыт")
+        # Взводим в любом случае: если закрыть не вышло, ждать его вечно
+        # всё равно бессмысленно — скип должен попробовать.
+        self._cinematic_closed.set()
         return ok
 
     def _press_call(self) -> bool:
@@ -403,11 +415,15 @@ class AdBroadcastTask(BaseTask):
         return ok
 
     def _skip_chain(self) -> bool:
-        """Кнопка всплывашки -> пауза -> пункт меню.
+        """Кинематик закрыт -> кнопка всплывашки -> пауза -> пункт меню.
 
-        Порядок снят с клиента: пока всплывашку «Цель изменена» не нажали,
-        меню с пунктом «Прекратить прохождение» не открывается, и пункт,
-        отправленный вслепую, сервер игнорирует.
+        Три условия, все сняты с записи и все обязательны:
+
+        1. кинематик перекрывает окно — пока он на экране, нажатие
+           уходит в никуда (живой лог: нажали в :42, кинематик закрылся
+           в :44, попытка ушла в пустоту);
+        2. кнопку всплывашки надо нажать — без неё меню не откроется;
+        3. пункт меню выбирается уже в открытом меню.
         """
         if not self._active():
             return False
@@ -420,6 +436,13 @@ class AdBroadcastTask(BaseTask):
             if self._chain_at and now - self._chain_at < self.CHAIN_GAP:
                 return False
             self._chain_at = now
+        # Кинематик перекрывает окно: пока он на экране, нажатие уходит
+        # в никуда. В записи нажатие идёт через 3.27 с после его закрытия,
+        # а не через 3 с после всплывашки — ждём именно закрытия.
+        if not self._cinematic_closed.wait(self.CINEMATIC_WAIT):
+            self._say("кинематик не закрылся — пробую скип всё равно")
+        if self._stop_event.wait(random.uniform(*self.NOTICE_PRESS_DELAY)):
+            return False
         self._press_notification()
         if self._stop_event.wait(random.uniform(*self.MENU_OPEN_DELAY)):
             return False

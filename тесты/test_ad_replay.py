@@ -131,6 +131,26 @@ class ReplayTests(unittest.TestCase):
         self.feed(task, load("data_tutorial_dialogs.json"))
         self.assertTrue(bot.api.npc, "ни один диалог обучения не закрыт")
 
+    def test_press_waits_for_the_cinematic_to_close(self):
+        """Живой лог 11.12: кинематик и цель пришли одновременно.
+
+        Нажатие ушло в :42, кинематик закрылся в :44 — попытка в пустоту.
+        Теперь цепочка ждёт закрытия и только потом жмёт.
+        """
+        bot, task = self._task()
+        task._later = lambda delay, fn, note="": None   # закрытие не сразу
+        task.on_receive_json(76, {"o": 1, "ur": "Cin_FTUE-1"})
+        task.on_receive_json(13, {"o": 1, "t": 3, "i": "Цель изменена", "s": -1, "b": 0})
+        self.assertEqual(bot.api.json, [], "нажатие ушло до закрытия кинематика")
+
+        # Кинематик закрылся — цепочка получает право работать.
+        task._later = lambda delay, fn, note="": fn()
+        task._close_cinematic()
+        task._skip_chain()
+        self.assertIn((13, {"c": 13, "t": 1, "s": -1, "b": 0}), bot.api.json)
+        self.assertIn((10, {"r": 1, "i": "2. Прекратить прохождение", "l": 1}),
+                      bot.api.json)
+
     def test_ordinary_goal_does_not_trigger_a_skip(self):
         """«Перекусить в уличном киоске» — не обучение, отменять нечего.
 
