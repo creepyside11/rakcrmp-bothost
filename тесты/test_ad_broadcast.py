@@ -276,6 +276,37 @@ class TutorialInterfaceTests(unittest.TestCase):
         task.on_receive_json(13, {"o": 1, "t": 3, "s": None, "b": "нет"})
         self.assertEqual(task._notice, (-1, 0))
 
+    def test_retry_loop_stops_when_server_confirms(self):
+        """Сервер снял цель — повторы прекращаются, даже если игроков нет."""
+        bot, task = self._task()
+        task._skip_tries = 1
+        task.on_receive_json(39, {"c": 1})
+        self.assertTrue(task._tutorial_gone)
+        task._skip_retry_loop()
+        self.assertEqual(len(bot.api.json), 0)
+
+    def test_post_tutorial_cinematic_stops_the_skip(self):
+        """cinematic_intro-* — уже игра, обучение отменено."""
+        bot, task = self._task()
+        task.on_receive_json(76, {"o": 1, "ur": "cinematic_intro-S8_2026"})
+        self.assertTrue(task._tutorial_gone)
+        self.assertFalse(task._skip_chain())
+
+    def test_retry_loop_gives_up_after_the_cap(self):
+        """Попытки кончились — цикл выходит, а не молотит вечно."""
+        bot, task = self._task()
+        task.SKIP_TRIES = 3
+        task._skip_tries = 3
+        task._skip_retry_loop()
+        self.assertEqual(len(bot.api.json), 0)
+
+    def test_no_press_after_the_cap(self):
+        """Кнопка тоже не должна уходить после потолка."""
+        bot, task = self._task()
+        task._skip_tries = task.SKIP_TRIES
+        task._skip_chain()
+        self.assertEqual(bot.api.json, [])
+
     def test_chain_is_not_repeated_inside_the_window(self):
         """Всплывашка и цель приходят вместе — второй заход не нужен."""
         bot, task = self._task()
@@ -340,7 +371,7 @@ class TutorialInterfaceTests(unittest.TestCase):
         bot, task = self._task()
         task.on_receive_json(76, {"o": 1, "ur": "Cin_FTUE-1"})
         task.on_receive_json(39, {"mq": "Подойти к дяде Славе"})
-        task.on_receive_json(76, {"o": 1, "ur": "cinematic_intro-S8_2026"})
+        task.on_receive_json(76, {"o": 1, "ur": "Cin_FTUE-2"})
         task.on_receive_json(39, {"mq": "Подойти к дяде Славе"})
         self.assertEqual(
             [iid for iid, _ in bot.api.json], [76, 13, 10, 76, 13, 10])
@@ -348,6 +379,7 @@ class TutorialInterfaceTests(unittest.TestCase):
     def test_first_skip_fires_without_markers(self):
         """Свежий аккаунт в обучении, даже если маркеры не распознали."""
         bot, task = self._task()
+        task.on_receive_json(13, {"o": 1, "t": 3, "i": "Пришла зима!"})
         task._first_skip()
         self.assertEqual([iid for iid, _ in bot.api.json], [13, 10])
 

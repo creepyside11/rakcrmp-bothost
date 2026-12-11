@@ -71,6 +71,10 @@ TASK_KEY = "ad"
 # её кнопку жмут, чтобы меню открылось.
 _TUTORIAL_NOTICE = re.compile(r"цель\s+изменен|прогресс\s+сохран")
 
+# Кинематик, который идёт уже после обучения. Его появление — признак того,
+# что отмена сработала.
+_POST_TUTORIAL = re.compile(r"cinematic_intro|после\s+обучен")
+
 
 def _as_int(value, fallback: int) -> int:
     """Число из поля интерфейса. В JSON там бывает строка, а бывает ничего."""
@@ -103,9 +107,11 @@ CALL_DELAY = (1.9, 2.2)          # как у звонков в сюжетке
 # ровно то, что уходило в записи: {"c":13,"t":1,"s":-1,"b":0}.
 NOTICE_DEFAULT = (-1, 0)
 
-# Пункт меню без маркеров обучения: свежий аккаунт почти всегда в
-# обучении, и ждать его окон бессмысленно.
-FIRST_SKIP_DELAY = 4.0
+# Запасной заход по обучению, если маркеры не распознались. Ждём заметно
+# дольше, чем идут маркеры: всплывашка «Цель изменена» появляется примерно
+# через 6 с после спавна, и нажатие раньше неё уходит в пустоту, сжигая
+# попытку из общего потолка.
+FIRST_SKIP_DELAY = 16.0
 # Повтор пункта, пока игроков нет.
 SKIP_RETRY = 12.0
 SKIP_TRIES = 6
@@ -128,6 +134,9 @@ class AdBroadcastTask(BaseTask):
     PLAYERS_TIMEOUT = 120.0
     # Пауза между попытками подтвердить мир, если игроков не было.
     PLAYERS_RETRY = 30.0
+    # Сколько раз проверять мир, прежде чем честно сдаться. Без потолка
+    # задача ждала бы пустой мир вечно и молчала в панели.
+    PLAYERS_TRIES = 20
     # Опрос позиции и остановки.
     POLL = 0.25
     # Сколько максимум ждём тишину по диалогам обучения. Обучение может
@@ -160,6 +169,12 @@ class AdBroadcastTask(BaseTask):
         self._last_dialog_at = time.monotonic()
         self._verification = False
         self._skipped = 0
+        # Обучение отменено — сервер подтвердил. Пока флага нет, повторы
+        # имеют смысл; после — любой повтор это уже мусор в логе.
+        self._tutorial_gone = False
+        # Какие интерфейсы вообще видели. Нужно для разбора: если маркеров
+        # обучения не было, в лог уходит список того, что пришло.
+        self._seen_iids = set()
         self._npc_reply = None
         self._sent = 0
         self._last_text = ""
@@ -201,6 +216,7 @@ class AdBroadcastTask(BaseTask):
                 "phase": self._phase,
                 "skipped": self._skipped,
                 "tries": self._skip_tries,
+                "tutorial_gone": self._tutorial_gone,
                 "presses": self._presses,
                 "sent": self._sent,
                 "players": self._players,
@@ -266,14 +282,25 @@ class AdBroadcastTask(BaseTask):
         with self._lock:
             if not self._active():
                 return
+            self._seen_iids.add(int(interface_id))
             if interface_id == CINEMATIC_IID and data.get("o") == 1:
                 self._tutorial_at = time.monotonic()
-                self._tutorial_seen = True
                 name = str(data.get("ur") or "")
+                # cinematic_intro-* — это уже игра после обучения. Значит,
+                # отмена прошла, и повторять её больше не надо.
+                if _POST_TUTORIAL.search(name.casefold()):
+                    self._note_tutorial_gone(f"пошёл вводный кинематик «{name}»")
+                else:
+                    self._tutorial_seen = True
                 self._say(f"кинематик «{name or 'без имени'}» — закрываю")
                 self._later(random.uniform(*self.CINEMATIC_DELAY), self._close_cinematic)
                 return
             if interface_id == QUEST_IID:
+                # {"c":1} — сервер снял панель цели. В записи это приходит
+                # через 2.5 с после пункта меню: отмена принята.
+                if data.get("c") == 1 and self._skip_tries:
+                    self._note_tutorial_gone("сервер снял цель обучения")
+                    return
                 goal = clean(data.get("mq"))
                 if goal and _INTRO.search(goal.casefold()):
                     self._tutorial_at = time.monotonic()
@@ -329,7 +356,7 @@ class AdBroadcastTask(BaseTask):
         что показывал.
         """
         with self._lock:
-            if not self._active():
+            if not self._active() or self._tutorial_gone:
                 return False
             s, b = self._notice or NOTICE_DEFAULT
             self._presses += 1
@@ -348,6 +375,10 @@ class AdBroadcastTask(BaseTask):
         if not self._active():
             return False
         with self._lock:
+            if self._tutorial_gone:
+                return False
+            if self._skip_tries >= self.SKIP_TRIES:
+                return False
             now = time.monotonic()
             if self._chain_at and now - self._chain_at < self.CHAIN_GAP:
                 return False
@@ -356,6 +387,15 @@ class AdBroadcastTask(BaseTask):
         if self._stop_event.wait(random.uniform(*self.MENU_OPEN_DELAY)):
             return False
         return self._send_skip()
+
+    def _note_tutorial_gone(self, reason: str) -> None:
+        """Отмена принята: снимаем флаг и прекращаем повторы."""
+        with self._lock:
+            if self._tutorial_gone:
+                return
+            self._tutorial_gone = True
+            self._phase = "обучение отменено"
+        self._say(f"обучение отменено ({reason}) — повторы прекращены")
 
     def _send_skip(self) -> bool:
         """Отменить прохождение обучения — пакет как у живого клиента.
@@ -531,20 +571,37 @@ class AdBroadcastTask(BaseTask):
         дублировать его незачем.
         """
         with self._lock:
-            if self._skip_tries or self._tutorial_seen:
+            if self._skip_tries or self._tutorial_seen or self._tutorial_gone:
                 return
+            seen = sorted(self._seen_iids)
+        if not seen:
+            self._say("ни одного интерфейса от сервера — скип невозможен")
+            return
+        self._say(f"маркеров обучения не было, пробую наугад (видел iid {seen})")
         self._skip_chain()
 
     def _skip_retry_loop(self) -> None:
-        """Пока игроков нет — повторяем отмену прохождения."""
+        """Повторять отмену прохождения, пока она не сработает.
+
+        Выход по трём причинам: игроки появились, сервер подтвердил отмену,
+        или попытки кончились. Без последних двух условий цикл молотил бы
+        вечно — обучение уже снято, а игроков в пустом мире всё равно нет.
+        """
         while self.running and self._active():
             with self._lock:
-                if self._players:
+                if self._players or self._tutorial_gone:
+                    return
+                if self._skip_tries >= self.SKIP_TRIES:
+                    self._say(
+                        f"обучение не отменилось за {self.SKIP_TRIES} попыток — "
+                        "больше не долблю сервер"
+                    )
+                    self._phase = "обучение не отменилось"
                     return
             if self._stop_event.wait(self.SKIP_RETRY):
                 return
             with self._lock:
-                if self._players:
+                if self._players or self._tutorial_gone:
                     return
             self._skip_chain()
 
@@ -593,6 +650,7 @@ class AdBroadcastTask(BaseTask):
             # Мир. Без игроков в чат не пишем: сообщение в пустоту — это
             # лишний признак бота и никакой рекламы.
             self._start_retry()
+            tries = 0
             while self.running and self._active():
                 with self._lock:
                     self._phase = "проверка мира"
@@ -600,7 +658,15 @@ class AdBroadcastTask(BaseTask):
                 if players:
                     self._say(f"игроки есть ({players}) — всё ок, мир подтверждён")
                     break
-                self._say("игроков рядом нет — жду и повторяю проверку")
+                tries += 1
+                if tries >= self.PLAYERS_TRIES:
+                    self._say(
+                        f"игроков так и нет за {tries} проверок — реклама не пойдёт"
+                    )
+                    with self._lock:
+                        self._phase = "игроков нет"
+                    return
+                self._say(f"игроков рядом нет — жду и повторяю проверку ({tries})")
                 if self._sleep(self.PLAYERS_RETRY):
                     return
             else:
