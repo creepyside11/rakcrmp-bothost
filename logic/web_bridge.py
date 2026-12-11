@@ -842,6 +842,18 @@ class WebBridge:
                 }
             except Exception:
                 lvl = {}
+            # Сбор по точкам: что и сколько бот уже подобрал. Отчёт
+            # берём только у этой задачи, чтобы не дёргать чужие.
+            gather = None
+            active = getattr(bot, "active_task", None)
+            if active is not None and hasattr(active, "report"):
+                try:
+                    report = active.report
+                    report = report() if callable(report) else report
+                    if isinstance(report, dict) and "items" in report:
+                        gather = report
+                except Exception:
+                    gather = None
             proxy = getattr(bot, "proxy", "") or ""
             proxy_node = getattr(bot, "proxy_node", "") or ""
             # Старые записи могут хранить только URL прокси.
@@ -864,6 +876,7 @@ class WebBridge:
                 # Ключ задачи отдельно от человеческого названия: по нему
                 # панель решает, какие кнопки у карточки активны.
                 "task_key": getattr(bot, "default_task_name", "") or "",
+                "gather": gather,
                 "task_locked": getattr(bot, "task_locked", "") or "",
                 "proxy": proxy,
                 "proxy_node": proxy_node,

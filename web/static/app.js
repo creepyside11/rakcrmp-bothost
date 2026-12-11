@@ -5,7 +5,7 @@ const VIEW_NAMES = { accounts: 'Аккаунты', proxy: 'Прокси', create
 const TASK_NAMES = {
   lvl: 'Прокачка', quest: 'Квесты', mine: 'Шахта', factory: 'Завод',
   bus: 'Автобус', farm: 'Ферма', level_check: 'Проверка уровня',
-  ad: 'Реклама', stop: 'Без задачи',
+  ad: 'Реклама', gather: 'Сбор по точкам', stop: 'Без задачи',
 };
 // Режимы, с которых аккаунт нельзя переключить. Должно совпадать с
 // LOCKED_TASKS в logic/settings.py: панель только не даёт нажать, отказ
@@ -671,6 +671,23 @@ function renderBots() {
     const hasProgress = bot.exp_percent != null && Number.isFinite(levelProgress);
     if (hasProgress) card.style.setProperty('--level-progress', Math.min(100, Math.max(0, levelProgress)) + '%');
     else card.style.removeProperty('--level-progress');
+    const gather = bot.gather && typeof bot.gather === 'object' ? bot.gather : null;
+    let gatherLine = '';
+    if (gather) {
+      // «чего и сколько»: собираем строку вида «Реагенты 4 · Древесина 7».
+      const items = gather.items && typeof gather.items === 'object' ? gather.items : {};
+      const parts = Object.entries(items)
+        .filter(([, count]) => Number(count) > 0)
+        .sort((a, b) => Number(b[1]) - Number(a[1]))
+        .slice(0, 4)
+        .map(([name, count]) => `${esc(name)} ${Number(count)}`);
+      const total = Number(gather.total || 0);
+      const where = gather.points ? `точка ${esc(gather.point)}/${esc(gather.points)}` : '';
+      const phase = gather.phase ? esc(gather.phase) : '';
+      const tail = [where, phase].filter(Boolean).join(' · ');
+      const body = parts.length ? parts.join(' · ') : 'пока ничего';
+      gatherLine = `<div class="bot-gather" title="Собрано за прогон">📦 ${body}${total ? ` · всего ${total}` : ''}${tail ? ` · ${tail}` : ''}</div>`;
+    }
     const title = `<span class="bot-name">${esc(nick)}</span>
       <span class="bot-srv">${esc(bot.server || 'Сервер не задан')} <span class="bot-id">· #${esc(id)}</span></span>`;
     const html = `
@@ -689,6 +706,7 @@ function renderBots() {
         ${note ? `<span class="bot-line" title="${esc(note)}">${esc(note)}</span>` : ''}
       </div>
       ${coords ? `<div class="bot-coords" title="Текущие координаты">🧭 ${esc(coords)}</div>` : ''}
+      ${gatherLine}
       <div class="bot-meta">
         <span class="level-cell">Уровень<b class="num">${esc(bot.level_num ?? '—')}${bot.exp_percent != null ? ' · ' + esc(bot.exp_percent) + '%' : ''}</b>${hasProgress ? '<i class="level-track" aria-hidden="true"></i>' : ''}</span>
         <span>Баланс<b class="num">${shortMoney.format(bot.money || 0)}</b></span>

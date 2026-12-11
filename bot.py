@@ -64,6 +64,7 @@ from logic import account_log
 from logic.bot_tasks import (LevelGrinderTask, LevelRunnerTask, QuestMasterTask,
                              MinerTask, FactoryTask, BusDriverTask)
 from logic.ad_broadcast import AdBroadcastTask
+from logic.gather_route import GatherRouteTask
 from logic.settings import LOCKED_TASKS
 from logic.level_check import LevelCheckTask, TASK_KEY as LEVEL_CHECK_TASK
 from tg_controller import TelegramBotController
@@ -1582,6 +1583,10 @@ class BotInstance:
             self.active_task = AdBroadcastTask(self)
             self.active_task.start()
             return "Рекламный бот запущен (обучение → мир → чат)"
+        elif task_type in ("gather", "collect", "сбор"):
+            self.active_task = GatherRouteTask(self)
+            self.active_task.start()
+            return "Сбор по точкам запущен (круг из 3 точек)"
         elif task_type == LEVEL_CHECK_TASK:
             if not (self.session and self.session.connected and "В игре" in self.status):
                 return "Проверка уровня начнётся после входа"
@@ -1592,7 +1597,8 @@ class BotInstance:
             return "Авто-задача остановлена"
         else:
             return ("Неизвестный тип задачи. Доступно: 'lvl', 'lvl_old', 'quest', "
-                "'mine', 'factory', 'bus', 'farm', 'level_check', 'ad', 'stop'")
+                "'mine', 'factory', 'bus', 'farm', 'level_check', 'ad', "
+                "'gather', 'stop'")
 
     def stop(self, banned: bool = False):
         with getattr(self, "_connection_lock", nullcontext()):
