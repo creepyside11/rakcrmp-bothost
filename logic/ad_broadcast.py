@@ -391,7 +391,11 @@ class AdBroadcastTask(BaseTask):
                 return False
             if self._presses >= self.SKIP_TRIES + 2:
                 return False
-            s, b = self._tutorial_notice or self._notice or NOTICE_DEFAULT
+            # Только своя всплывашка или записанное значение. Брать
+            # последнюю попавшуюся нельзя: в записи до «Цель изменена»
+            # приходит «непрочитанные уведомления» со своим s=10, и
+            # нажатие с ним нужное окно не закрывает.
+            s, b = self._tutorial_notice or NOTICE_DEFAULT
             self._presses += 1
         ok = self._json(NOTIFICATION_IID, {"c": 13, "t": 1, "s": int(s), "b": int(b)})
         if ok:

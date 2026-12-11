@@ -41,7 +41,16 @@ def main() -> int:
     # BotManager под тестами пишет в accounts.test.json, а не в боевой
     # accounts.json. Один прогон без этого уже стирал реестр.
     os.environ.setdefault("BR_TEST_MODE", "1")
+    # Аргументы — имена модулей или подстроки: полный прогон идёт минуты,
+    # а при правке одной задачи нужен только её файл.
+    only = [arg for arg in sys.argv[1:] if not arg.startswith("-")]
     modules = find_tests()
+    if only:
+        picked = [name for name in modules if any(part in name for part in only)]
+        if not picked:
+            print(f"Не нашёл тестов по {only}")
+            return 1
+        modules = picked
     if not modules:
         print("Не нашёл тестов")
         return 1

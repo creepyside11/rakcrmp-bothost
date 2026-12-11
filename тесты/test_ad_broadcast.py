@@ -262,11 +262,20 @@ class TutorialInterfaceTests(unittest.TestCase):
         self.assertEqual([iid for iid, _ in bot.api.json], [13, 10])
 
     def test_notification_answer_repeats_its_own_fields(self):
-        """s и b в ответе — из самой всплывашки, а не наугад."""
+        """s и b в ответе — из всплывашки обучения, а не наугад."""
         bot, task = self._task()
-        task.on_receive_json(13, {"o": 1, "t": 3, "i": "Пришла зима!", "s": 7, "b": 2})
+        # Всплывашка «Цель изменена» сама запускает цепочку, поэтому
+        # смотрим первое нажатие: оно должно нести её собственные поля.
+        task.on_receive_json(
+            13, {"o": 1, "t": 3, "i": "Цель изменена", "s": 7, "b": 2})
+        self.assertEqual(bot.api.json[0], (13, {"c": 13, "t": 1, "s": 7, "b": 2}))
+
+    def test_foreign_notice_does_not_leak_into_the_press(self):
+        """Всплывашка не про обучение не подменяет s у нажатия."""
+        bot, task = self._task()
+        task.on_receive_json(13, {"o": 1, "t": 5, "i": "Пришла зима!", "s": 7, "b": 2})
         task._press_notification()
-        self.assertEqual(bot.api.json, [(13, {"c": 13, "t": 1, "s": 7, "b": 2})])
+        self.assertEqual(bot.api.json, [(13, {"c": 13, "t": 1, "s": -1, "b": 0})])
 
     def test_notification_fields_survive_garbage(self):
         """В JSON вместо числа бывает строка и null — падать нельзя."""
