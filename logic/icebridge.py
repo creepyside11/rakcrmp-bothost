@@ -37,6 +37,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 import re
 import threading
@@ -79,6 +80,11 @@ TABLET_SETTLE = 1.5
 
 # Сколько раз пробовать открыть планшет за цикл, прежде чем сдаться.
 TABLET_ATTEMPTS = 2
+
+# Сколько раз жать раздел. Сервер молча глотает нажатие, пришедшее в ещё
+# не готовый экран, и повторить его дешевле, чем потерять забег.
+SECTION_ATTEMPTS = 3
+SECTION_GAP = 2.5
 
 # Закрыть меню: клиент так делает, когда нажатие не прошло, чтобы сбросить
 # экран перед следующей попыткой.
@@ -167,6 +173,8 @@ class IceBridgeTask(BaseTask):
     PRESS_GAP = PRESS_GAP
     TABLET_SETTLE = TABLET_SETTLE
     TABLET_ATTEMPTS = TABLET_ATTEMPTS
+    SECTION_ATTEMPTS = SECTION_ATTEMPTS
+    SECTION_GAP = SECTION_GAP
     COOLDOWN = COOLDOWN
     RETRY_PAUSE = RETRY_PAUSE
     LEVEL_PAUSE = LEVEL_PAUSE
@@ -174,6 +182,9 @@ class IceBridgeTask(BaseTask):
     def __init__(self, bot_instance):
         super().__init__(bot_instance)
         self.name = "Ледяные мосты"
+        # Часы задачи. В проде это time.monotonic; тест подставляет свои,
+        # иначе проверка «не дождался» крутится реальные пятнадцать секунд.
+        self._clock = time.monotonic
         self._lock = threading.RLock()
         self._stop_event = threading.Event()
 
@@ -191,6 +202,9 @@ class IceBridgeTask(BaseTask):
         self._level_needed = 0
         # Последние увиденные интерфейсы: печатаются при неудаче.
         self._seen = []
+        # Содержимое планшета: по нему видно, есть ли у аккаунта раздел
+        # событий. Без него разбор упирается в догадки.
+        self._tablet_payload = {}
         # Режим выбирается один раз за сессию: в записи 15:46 второй заход
         # обошёлся одним нажатием, потому что вкладка уже стояла. Флаг
         # сбрасывается, если забег не начался, — тогда выбираем заново.
@@ -235,6 +249,7 @@ class IceBridgeTask(BaseTask):
             self._told_search = False
             self._menu_blocked = False
             self._level_needed = 0
+            self._tablet_payload = {}
 
     # --- приём от сервера ------------------------------------------------
 
@@ -259,10 +274,13 @@ class IceBridgeTask(BaseTask):
                 # действия бывают только наши, их не считаем.
                 if data.get("a") == 1:
                     self._tablet_ready = True
+                    self._tablet_payload = dict(data)
+                    self._log(f"планшет: {json.dumps(data, ensure_ascii=False)[:300]}")
                 return
             if interface_id == MENU_INTERFACE and isinstance(data, dict):
                 if "o" in data:
                     self._menu_ready = True
+                    self._log(f"меню: {json.dumps(data, ensure_ascii=False)[:300]}")
                     # i=1 в записи 18:08 пришло вместе с «Нужен 4 уровень».
                     # В рабочей записи 15:46 этого ключа нет вовсе.
                     self._menu_blocked = bool(data.get("i"))
@@ -342,16 +360,19 @@ class IceBridgeTask(BaseTask):
         return self._active()
 
     def _wait_until(self, deadline: float) -> bool:
-        return self._sleep(deadline - time.monotonic())
+        return self._sleep(deadline - self._clock())
 
     def _await(self, check, timeout: float, what: str) -> bool:
         """Дождаться условия. Возвращает False по таймауту или остановке."""
-        end = time.monotonic() + float(timeout)
-        while time.monotonic() < end:
+        end = self._clock() + float(timeout)
+        while True:
             if not self._active():
                 return False
+            # Условие проверяется до срока: флаг мог встать ещё до вызова.
             if check():
                 return True
+            if self._clock() >= end:
+                break
             if not self._sleep(0.2):
                 return False
         with self._lock:
@@ -383,8 +404,8 @@ class IceBridgeTask(BaseTask):
 
     def _wait_in_world(self) -> bool:
         """Дождаться спавна и выдержать паузу. False — задачу остановили."""
-        end = time.monotonic() + self.SPAWN_TIMEOUT
-        while time.monotonic() < end:
+        end = self._clock() + self.SPAWN_TIMEOUT
+        while self._clock() < end:
             if not self._active():
                 return False
             if self._in_world():
@@ -417,7 +438,7 @@ class IceBridgeTask(BaseTask):
         distance = math.dist(position, tuple(float(v) for v in target))
         start_at = deadline - distance / LEG_SPEED
         self._log(
-            f"до точки {distance:.0f} м, стартую через {max(0.0, start_at - time.monotonic()):.0f} с"
+            f"до точки {distance:.0f} м, стартую через {max(0.0, start_at - self._clock()):.0f} с"
         )
         if not self._wait_until(start_at):
             return False
@@ -488,10 +509,16 @@ class IceBridgeTask(BaseTask):
         return self._sleep(1.0)
 
     def _choose_section(self) -> bool:
-        self._log("раздел событий")
-        if not self.session.send_json(TABLET_INTERFACE, dict(TABLET_SECTION)):
-            return False
-        if not self._await(lambda: self._menu_ready, self.TABLE_TIMEOUT, "меню мини-игры"):
+        for attempt in range(1, self.SECTION_ATTEMPTS + 1):
+            self._log(f"раздел событий (попытка {attempt})")
+            if not self.session.send_json(TABLET_INTERFACE, dict(TABLET_SECTION)):
+                return False
+            if self._await(lambda: self._menu_ready, self.TABLE_TIMEOUT, "меню мини-игры"):
+                break
+            # Нажатие ушло в пустоту: экран ещё не готов. Ждём и жмём снова.
+            if attempt < self.SECTION_ATTEMPTS and not self._sleep(self.SECTION_GAP):
+                return False
+        else:
             return False
         if self._menu_blocked:
             reason = f"нужен {self._level_needed} уровень" if self._level_needed else "меню закрыто"
@@ -522,8 +549,8 @@ class IceBridgeTask(BaseTask):
         if not self.session.send_json(MENU_INTERFACE, dict(PLAY_PRESS)):
             return False
 
-        end = time.monotonic() + self.MATCH_TIMEOUT
-        while time.monotonic() < end:
+        end = self._clock() + self.MATCH_TIMEOUT
+        while self._clock() < end:
             if not self._active():
                 return False
             with self._lock:
@@ -550,14 +577,14 @@ class IceBridgeTask(BaseTask):
 
     def _run_course(self) -> bool:
         """Чекпоинт к пятнадцатой секунде, финиш к тридцать пятой."""
-        started = time.monotonic()
+        started = self._clock()
         self._log("забег начался")
         if not self._walk_to(CHECKPOINT, started + CHECKPOINT_AT):
             return False
-        self._log(f"чекпоинт на {time.monotonic() - started:.0f} с")
+        self._log(f"чекпоинт на {self._clock() - started:.0f} с")
         if not self._walk_to(FINISH, started + FINISH_AT):
             return False
-        self._log(f"финиш на {time.monotonic() - started:.0f} с")
+        self._log(f"финиш на {self._clock() - started:.0f} с")
         return True
 
     def _take_reward(self) -> bool:

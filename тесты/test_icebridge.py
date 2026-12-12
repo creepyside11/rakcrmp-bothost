@@ -50,12 +50,24 @@ class FakeBot:
 
 
 def make_task():
+    """Задача с песочными часами: пауза двигает время, а не спит.
+
+    Без этого проверка «не дождался» крутится настоящие пятнадцать секунд
+    на реальных часах, хотя _sleep уже подменён и мгновенно возвращает
+    True. Прогон раздувался до минут и всё равно проходил.
+    """
     bot = FakeBot()
     task = IceBridgeTask(bot)
     task.running = True
-    # Паузы-секунды в тестах не нужны: они реальные и складываются в
-    # минуты. Кто проверяет саму паузу — подменяет _sleep у себя.
-    task._sleep = lambda seconds: True
+    now = [1000.0]
+
+    def fake_sleep(seconds):
+        now[0] += max(0.0, float(seconds))
+        return True
+
+    task._clock = lambda: now[0]
+    task._sleep = fake_sleep
+    task._now = now
     return task, bot
 
 
@@ -719,6 +731,48 @@ class TabletRetries(unittest.TestCase):
             build_json_packet(128, {"c": 1}).hex(),
             "1b8000070000007b2263223a317d",
         )
+
+
+    def test_section_press_is_retried_until_the_menu_answers(self):
+        # В логе с живой игры после нажатия не пришло ничего: сервер
+        # проглотил его молча. Значит жать надо ещё раз.
+        task, bot = make_task()
+        task.SECTION_ATTEMPTS = 3
+        task._tablet_ready = True
+
+        presses = []
+
+        def send_json(interface_id, data, **kwargs):
+            bot.session.json_calls.append((interface_id, dict(data)))
+            if interface_id == icebridge.TABLET_INTERFACE and data == icebridge.TABLET_SECTION:
+                presses.append(dict(data))
+                if len(presses) == 3:
+                    task._consume(30, {"a": 0, "o": 1})
+            return True
+
+        bot.session.send_json = send_json
+
+        self.assertTrue(task._choose_section())
+        self.assertEqual(len(presses), 3)
+
+    def test_section_gives_up_after_the_last_attempt(self):
+        task, bot = make_task()
+        task.SECTION_ATTEMPTS = 2
+        task.TABLE_TIMEOUT = 0.0
+        task._tablet_ready = True
+
+        self.assertFalse(task._choose_section())
+
+    def test_the_tablet_payload_is_logged(self):
+        # Без содержимого планшета нельзя понять, есть ли у аккаунта
+        # раздел событий: в логе был только номер интерфейса.
+        task, bot = make_task()
+        task._consume(113, {"a": 1, "o": 1, "n": [{"id": 3}, {"id": 22}, {"id": 21}]})
+
+        self.assertTrue(task._tablet_payload)
+        logged = " ".join(bot.logs)
+        self.assertIn("планшет:", logged)
+        self.assertIn('"n"', logged)
 
 
 class Registry(unittest.TestCase):
