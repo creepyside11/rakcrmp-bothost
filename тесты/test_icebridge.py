@@ -382,6 +382,8 @@ class LoopPauses(unittest.TestCase):
 
     def _run_once(self, cycle):
         task, bot = make_task()
+        bot.position = (846.16, 795.21, 13.43)  # в мире: спавн пройден
+        task._sleep = lambda seconds: True       # пауза после спавна не наша
         task._cycle = cycle
         waited = []
         task._stop_event = mock.Mock()
@@ -403,6 +405,8 @@ class LoopPauses(unittest.TestCase):
 
     def test_a_played_run_waits_the_full_cooldown(self):
         task, bot = make_task()
+        bot.position = (846.16, 795.21, 13.43)
+        task._sleep = lambda seconds: True
         waited = []
         task._stop_event = mock.Mock()
         task._stop_event.is_set.return_value = False
@@ -415,6 +419,8 @@ class LoopPauses(unittest.TestCase):
 
     def test_the_server_number_wins(self):
         task, bot = make_task()
+        bot.position = (846.16, 795.21, 13.43)
+        task._sleep = lambda seconds: True
         waited = []
         task._stop_event = mock.Mock()
         task._stop_event.is_set.return_value = False
@@ -427,6 +433,70 @@ class LoopPauses(unittest.TestCase):
         task._run_loop()
 
         self.assertEqual(waited[0], 42.0)
+
+
+
+class SpawnGate(unittest.TestCase):
+    """Задача поднимается на коннекте, а играть должна после спавна."""
+
+    def test_auth_zone_is_not_the_world(self):
+        task, bot = make_task()
+        bot.position = (0.0, 0.0, 0.0)
+        self.assertFalse(task._in_world())
+
+    def test_arena_is_not_the_world(self):
+        # Мост висит в небе: in_sky считает его небом, и это правильно —
+        # открывать планшет оттуда нельзя.
+        task, bot = make_task()
+        bot.position = (-1159.5, 11.9, 1224.5)
+        self.assertFalse(task._in_world())
+
+    def test_lobby_is_the_world(self):
+        task, bot = make_task()
+        bot.position = (846.16, 795.21, 13.43)
+        self.assertTrue(task._in_world())
+
+    def test_cycle_does_not_start_before_spawn(self):
+        # Три минуты ждать спавн в тесте нечем: срок сжат до нуля, и
+        # проверяется главное — цикл не пошёл и в игру не полез.
+        task, bot = make_task()
+        bot.position = (0.0, 0.0, 0.0)
+        task.SPAWN_TIMEOUT = 0.0
+        task._cycle = mock.Mock()
+        task._stop_event = mock.Mock()
+        task._stop_event.is_set.return_value = False
+        task._stop_event.wait.side_effect = lambda s: True
+
+        task._run_loop()
+
+        task._cycle.assert_not_called()
+
+    def test_cycle_starts_after_spawn(self):
+        task, bot = make_task()
+        bot.position = (846.16, 795.21, 13.43)
+        task._sleep = lambda seconds: True
+        task._cycle = mock.Mock()
+        task._stop_event = mock.Mock()
+        task._stop_event.is_set.return_value = False
+        task._stop_event.wait.side_effect = lambda s: True
+
+        task._run_loop()
+
+        task._cycle.assert_called_once()
+
+    def test_settle_happens_once_per_cycle(self):
+        task, bot = make_task()
+        bot.position = (846.16, 795.21, 13.43)
+        slept = []
+        task._sleep = lambda seconds: (slept.append(seconds), True)[1]
+        task._cycle = mock.Mock()
+        task._stop_event = mock.Mock()
+        task._stop_event.is_set.return_value = False
+        task._stop_event.wait.side_effect = lambda s: True
+
+        task._run_loop()
+
+        self.assertEqual(slept[0], icebridge.SPAWN_SETTLE)
 
 
 class Registry(unittest.TestCase):

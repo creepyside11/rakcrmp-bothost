@@ -100,6 +100,16 @@ REWARD_TIMEOUT = 25.0
 # дорого, чтобы ждать её после обычного таймаута.
 RETRY_PAUSE = 10.0
 
+# Ждём спавн, а не коннект: задача поднимается на onconnect, когда впереди
+# ещё выбор вокзала и капча. Планшет, отправленный из зоны авторизации,
+# уходит в пустоту.
+SPAWN_TIMEOUT = 180.0
+
+# Пауза после спавна. Идти никуда не надо — вход на арену это телепорт,
+# поэтому десять секунд, а не тридцать, как на ферме: ждать дольше нечего,
+# а настройки сервера за это время доезжают.
+SPAWN_SETTLE = 10.0
+
 # «Осталось: 0:18» из уведомления о кулдауне.
 _COOLDOWN = re.compile(r"осталось\D{0,3}(\d+)\s*:\s*(\d{1,2})", re.IGNORECASE)
 _UNAVAILABLE = re.compile(r"недоступна|недоступно", re.IGNORECASE)
@@ -111,6 +121,11 @@ _PROTECTED = re.compile(r"капч|captcha|античит|anti[ -]?cheat|про�
 
 class IceBridgeTask(BaseTask):
     """Забег «Ледяные мосты» по кругу: вход, чекпоинт, финиш, награда."""
+
+    # Сроки ожидания — атрибутами класса, как у остальных задач: тест
+    # может сжать их до нуля и не ждать три минуты впустую.
+    SPAWN_TIMEOUT = SPAWN_TIMEOUT
+    SPAWN_SETTLE = SPAWN_SETTLE
 
     def __init__(self, bot_instance):
         super().__init__(bot_instance)
@@ -277,6 +292,31 @@ class IceBridgeTask(BaseTask):
         if not position or len(position) < 3:
             return None
         return tuple(float(value) for value in position[:3])
+
+    def _in_world(self) -> bool:
+        """Бот в мире, а не в авторизации и не на арене.
+
+        Арена висит в небе на 1224, и in_sky считает её небом — поэтому
+        эта проверка стоит только перед циклом, а не в _active: иначе
+        задача гасила бы себя ровно в момент забега.
+        """
+        from logic.spawn import is_spawned_position
+
+        return is_spawned_position(self._position())
+
+    def _wait_in_world(self) -> bool:
+        """Дождаться спавна и выдержать паузу. False — задачу остановили."""
+        end = time.monotonic() + self.SPAWN_TIMEOUT
+        while time.monotonic() < end:
+            if not self._active():
+                return False
+            if self._in_world():
+                self._log(f"бот в мире, пауза {self.SPAWN_SETTLE:.0f} с")
+                return self._sleep(self.SPAWN_SETTLE)
+            if self._stop_event.wait(0.5):
+                return False
+        self._log("спавна не дождался за три минуты")
+        return False
 
     def _on_arena(self) -> bool:
         position = self._position()
@@ -446,6 +486,13 @@ class IceBridgeTask(BaseTask):
                 if self._stop_event.wait(1.0):
                     break
                 continue
+            if not self._wait_in_world():
+                # Спавна нет или задачу остановили. Пауза в любом случае:
+                # иначе цикл крутится на месте и жжёт процессор.
+                if self._stop_event.wait(RETRY_PAUSE):
+                    break
+                continue
+
             played_before = self.runs
             try:
                 self._cycle()
