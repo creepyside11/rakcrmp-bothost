@@ -66,8 +66,9 @@ from logic.bot_tasks import (LevelGrinderTask, LevelRunnerTask, QuestMasterTask,
                              MinerTask, FactoryTask, BusDriverTask)
 from logic.ad_broadcast import AdBroadcastTask
 from logic.gather_route import GatherRouteTask
-from logic.settings import LOCKED_TASKS
+from logic.settings import LOCKED_TASKS, QUIET_TASKS
 from logic.level_check import LevelCheckTask, TASK_KEY as LEVEL_CHECK_TASK
+from logic.icebridge import IceBridgeTask, TASK_KEY as ICEBRIDGE_TASK
 from tg_controller import TelegramBotController
 from runtime_paths import state_path
 
@@ -893,7 +894,7 @@ class BotInstance:
         # двигать ту же сессию своим warp_to_station — два потока на одного
         # бота дают откат позиции и пустой стрим.
         if (getattr(self, "_lvl_engine_active", False)
-                or getattr(self, "default_task_name", "") == LEVEL_CHECK_TASK):
+                or getattr(self, "default_task_name", "") in QUIET_TASKS):
             return False
         self._real_world_checked = True
         try:
@@ -1304,7 +1305,7 @@ class BotInstance:
         тот признак, за который античит кикает кодом 25.
         """
         if (self.stopping or self.is_banned or not getattr(self, 'stats_enabled', True)
-                or getattr(self, "default_task_name", "") == LEVEL_CHECK_TASK):
+                or getattr(self, "default_task_name", "") in QUIET_TASKS):
             return
         if not (self.session and self.session.connected):
             return
@@ -1607,6 +1608,10 @@ class BotInstance:
             self.active_task = GatherRouteTask(self, "gather2")
             self.active_task.start()
             return "Сбор по точкам #2 запущен (круг из 12 точек)"
+        elif task_type in ("icebridge", "мосты", "ice"):
+            self.active_task = IceBridgeTask(self)
+            self.active_task.start()
+            return "Ледяные мосты запущены (забег → чекпоинт → финиш)"
         elif task_type == LEVEL_CHECK_TASK:
             if not (self.session and self.session.connected and "В игре" in self.status):
                 return "Проверка уровня начнётся после входа"
@@ -1618,7 +1623,7 @@ class BotInstance:
         else:
             return ("Неизвестный тип задачи. Доступно: 'lvl', 'lvl_old', 'quest', "
                 "'mine', 'factory', 'bus', 'farm', 'level_check', 'ad', "
-                "'gather', 'gather2', 'stop'")
+                "'gather', 'gather2', 'icebridge', 'stop'")
 
     def stop(self, banned: bool = False):
         with getattr(self, "_connection_lock", nullcontext()):
@@ -4287,7 +4292,7 @@ def print_help():
   /vpn ping                         - Перепроверить все узлы сейчас
   /vpn use <узел> [ID|all]          - Применить прокси к ботам
   /proxy <ID|all> <узел|none>       - Прокси конкретному боту
-  /task <lvl|quest|mine|factory|bus|farm|level_check|stop> [ID] - Назначить задачу боту
+  /task <lvl|quest|mine|factory|bus|farm|level_check|icebridge|stop> [ID] - Назначить задачу боту
   /lua help                          - Lua-скрипты и загрузчик
   /luatest list                      - тестовые Lua-скрипты
   /luatest run <файл.lua> [события.json] - офлайн-полигон

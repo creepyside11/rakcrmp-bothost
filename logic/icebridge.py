@@ -1,0 +1,469 @@
+"""Ледяные мосты: забег на событии — чекпоинт, подарок, награда.
+
+Разобрано по записи PCAPdroid_12_дек._15_46_47.pcap (283 с, сервер
+80.66.82.21). Арена висит в небе отдельно от мира: x -1159, z 1224, мост
+тянется вдоль Y от 76 до -53. Мир в это время остаётся на 846/795.
+
+Вход в игру по интерфейсам, а не по кнопкам: планшет 113, меню 30,
+поиск 130. Порядок ровно как в записи:
+
+    rpc 413 0e00000004          открыть планшет
+    << iid 113 {"a":1,...}      сервер прислал содержимое
+    >> iid 113 {"a":24,"o":1}   раздел событий
+    << iid 30  {"a":0,...}      меню мини-игры
+    >> iid 30  {"b":4,"id":2,"t":5}  играть
+    << iid 130 {"o":1,"s":"search"}       поиск
+    << iid 130 {"s":"match_found"}        нашли через 8-12 с
+    >> rpc 357 01               вход на арену
+
+Конец забега:
+
+    << iid 128 {... "Поздравляем! Ты занял 1 место!" ...}
+    >> iid 128 {"c":1}          закрыть окно награды
+    >> rpc 357 00               выйти с арены
+
+Тайминги заданы заказчиком: пять секунд постоять после старта, на
+чекпоинте быть через пятнадцать секунд, на финише через тридцать пять.
+Тридцать секунд — предел, за который награду не дают, поэтому финиш
+тридцать пять. Между забегами кулдаун минута пятнадцать: если нажать
+раньше, сервер отвечает «Игра Вам недоступна. Осталось: 0:18» и играть не
+даёт.
+
+Скорость шага 6.4 м/с — обычный бег в SA-MP. Из неё старт первой ноги
+выходит сам: до чекпоинта 64 метра, 64 / 6.4 = 10 секунд, значит идти в
+пять. Пятисекундная пауза из требований и арифметика совпадают, поэтому
+скорость не подгоняется под тайминги, а тайминги под скорость.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+import threading
+import time
+
+from logic.bot_tasks import BaseTask
+from logic.menu import dialog_signature
+from logic.npc_dialog import clean
+
+
+TASK_KEY = "icebridge"
+
+# Интерфейсы события. Числа из записи, в InterfaceID их не было: 113 —
+# планшет, 30 — меню мини-игры, 130 — поиск соперника, 128 — награда.
+TABLET_INTERFACE = 113
+MENU_INTERFACE = 30
+MATCH_INTERFACE = 130
+REWARD_INTERFACE = 128
+NOTIFICATION_INTERFACE = 13
+
+# Открытие планшета — не интерфейс, а RPC взаимодействия: id 14, действие 4.
+# Тот же RPC уходит и на другие объекты события, поэтому здесь только он.
+TABLET_RPC = 413
+TABLET_RPC_BODY = b"\x0e\x00\x00\x00\x04"
+TABLET_SECTION = {"a": 24, "o": 1}
+PLAY_PRESS = {"b": 4, "id": 2, "t": 5}
+REWARD_CLOSE = {"c": 1}
+
+# Вход на арену и выход с неё. Тело — один байт.
+GAME_RPC = 357
+GAME_ENTER = b"\x01"
+GAME_LEAVE = b"\x00"
+
+# Точки на мосту, снятые из позиций в записи. Чекпоинт ровно посередине
+# между стартом и финишем, все три лежат на одной линии вдоль Y.
+CHECKPOINT = (-1159.5, 11.90, 1224.5)
+FINISH = (-1159.4, -53.20, 1224.2)
+
+# Выше этой высоты бот на арене: мост висит на 1224, мир живёт на 13.
+ARENA_Z = 1200.0
+
+LEG_SPEED = 6.4
+CHECKPOINT_AT = 15.0
+FINISH_AT = 35.0
+
+# Кулдаун между забегами. В записи между выходом и удачным нажатием прошло
+# 42 секунды, а сообщение показывало остаток 18 — сервер считает от конца
+# забега. Берём с запасом, иначе половина попыток уходит в «недоступна».
+COOLDOWN = 75.0
+
+# Сколько ждать каждый шаг. Всё с большим запасом: сервер на событии
+# задумчивый, а лишняя секунда ожидания дешевле сорванного забега.
+TABLE_TIMEOUT = 15.0
+MATCH_TIMEOUT = 120.0
+ARENA_TIMEOUT = 15.0
+REWARD_TIMEOUT = 25.0
+
+# Пауза, если забег не состоялся: планшет не открылся, поиск не нашёл
+# игру, сервер промолчал. Пятнадцать секунд ожидания кулдауна — это
+# потерянный забег на ровном месте, а полная минута с четвертью — слишком
+# дорого, чтобы ждать её после обычного таймаута.
+RETRY_PAUSE = 10.0
+
+# «Осталось: 0:18» из уведомления о кулдауне.
+_COOLDOWN = re.compile(r"осталось\D{0,3}(\d+)\s*:\s*(\d{1,2})", re.IGNORECASE)
+_UNAVAILABLE = re.compile(r"недоступна|недоступно", re.IGNORECASE)
+
+# Окна, которые закрывать нельзя ни при каких условиях: это не «лимит
+# подарков», а проверка на бота.
+_PROTECTED = re.compile(r"капч|captcha|античит|anti[ -]?cheat|проверка на бота")
+
+
+class IceBridgeTask(BaseTask):
+    """Забег «Ледяные мосты» по кругу: вход, чекпоинт, финиш, награда."""
+
+    def __init__(self, bot_instance):
+        super().__init__(bot_instance)
+        self.name = "Ледяные мосты"
+        self._lock = threading.RLock()
+        self._stop_event = threading.Event()
+
+        # Что сервер уже прислал. Флаги, а не гонка по времени: на событии
+        # ответы приходят пачкой, и порядок важнее секунд.
+        self._tablet_ready = False
+        self._menu_ready = False
+        self._searching = False
+        self._match_found = False
+        self._reward_ready = False
+        self._cooldown_left = 0.0
+        self._told_search = False
+
+        self.runs = 0
+        self.wins = 0
+
+    # --- состояние задачи ------------------------------------------------
+
+    def _active(self) -> bool:
+        return (
+            self.running
+            and self.bot.session is self.session
+            and self.session is not None
+            and self.session.connected
+            and not self.bot.stopping
+            and not self.bot.is_banned
+            and not getattr(self.bot, "manual_web_control", False)
+            and not getattr(self.bot, "lua_ui_control", False)
+        )
+
+    def stop(self):
+        with self._lock:
+            super().stop()
+            self._stop_event.set()
+
+    def _log(self, text: str) -> None:
+        try:
+            self.bot.add_log(f"[МОСТЫ] {text}")
+        except Exception:
+            pass
+
+    def _reset_cycle(self):
+        with self._lock:
+            self._tablet_ready = False
+            self._menu_ready = False
+            self._searching = False
+            self._match_found = False
+            self._reward_ready = False
+            self._cooldown_left = 0.0
+            self._told_search = False
+
+    # --- приём от сервера ------------------------------------------------
+
+    def on_receive_json(self, interface_id, data):
+        """Следить за шагами события по ответам сервера."""
+        try:
+            self._consume(interface_id, data)
+        except Exception as exc:
+            self._log(f"разбор iid={interface_id} упал: {type(exc).__name__}: {exc}")
+
+    def _consume(self, interface_id, data):
+        with self._lock:
+            if interface_id == TABLET_INTERFACE and isinstance(data, dict):
+                # a=1 — сервер открыл планшет и прислал данные. Остальные
+                # действия бывают только наши, их не считаем.
+                if data.get("a") == 1:
+                    self._tablet_ready = True
+                return
+            if interface_id == MENU_INTERFACE and isinstance(data, dict):
+                if "o" in data:
+                    self._menu_ready = True
+                return
+            if interface_id == MATCH_INTERFACE and isinstance(data, dict):
+                state = str(data.get("s") or "")
+                if state == "search":
+                    self._searching = True
+                elif state == "match_found":
+                    self._match_found = True
+                return
+            if interface_id == REWARD_INTERFACE and isinstance(data, dict):
+                if data.get("tit") or data.get("o"):
+                    self._reward_ready = True
+                return
+            if interface_id == NOTIFICATION_INTERFACE and isinstance(data, dict):
+                self._read_notification(str(data.get("i") or ""))
+
+    def _read_notification(self, text: str) -> None:
+        """Кулдаун и отказ сервера приходят уведомлением, а не ошибкой."""
+        if not text:
+            return
+        if _UNAVAILABLE.search(text):
+            left = 0.0
+            match = _COOLDOWN.search(text)
+            if match:
+                left = int(match.group(1)) * 60 + int(match.group(2))
+            self._cooldown_left = max(left, COOLDOWN)
+            self._log(f"игра недоступна, жду {self._cooldown_left:.0f} с")
+            return
+        if "награда за чекпоинт" in text.casefold():
+            self._log("чекпоинт засчитан")
+
+    def on_dialog(self, dialog_id, style, title, info, button1, button2):
+        """Закрыть окно, которое сервер повесил поверх события.
+
+        Лимит подарков приходит обычным окном, как статистика: одна кнопка,
+        ничего не спрашивает. Отвечаем левой, как человек, который прочитал
+        и нажал «ок».
+
+        style != 0 — это список или поле ввода, у них кнопки значат другое,
+        их не трогаем. Капчу и античит тоже: их закрытие — это отказ.
+        """
+        if style != 0 or not self._active():
+            return
+        context = f"{clean(title).casefold()} {clean(info).casefold()}"
+        if _PROTECTED.search(context):
+            return
+        signature = dialog_signature(style, title, info)
+        if self.bot.menu_answerer.answer(
+            self.session,
+            dialog_id,
+            response=1,
+            signature=signature,
+            note="закрытие окна события",
+        ):
+            self._log("закрыл окно поверх события")
+
+    # --- ожидание --------------------------------------------------------
+
+    def _sleep(self, seconds: float) -> bool:
+        """Пауза с возможностью прервать задачу. False — задачу остановили."""
+        if seconds <= 0:
+            return self._active()
+        if self._stop_event.wait(seconds):
+            return False
+        return self._active()
+
+    def _wait_until(self, deadline: float) -> bool:
+        return self._sleep(deadline - time.monotonic())
+
+    def _await(self, check, timeout: float, what: str) -> bool:
+        """Дождаться условия. Возвращает False по таймауту или остановке."""
+        end = time.monotonic() + float(timeout)
+        while time.monotonic() < end:
+            if not self._active():
+                return False
+            if check():
+                return True
+            if self._stop_event.wait(0.2):
+                return False
+        self._log(f"не дождался: {what}")
+        return False
+
+    # --- движение --------------------------------------------------------
+
+    def _position(self):
+        try:
+            position = self.api.getbotposition()
+        except Exception:
+            return None
+        if not position or len(position) < 3:
+            return None
+        return tuple(float(value) for value in position[:3])
+
+    def _on_arena(self) -> bool:
+        position = self._position()
+        return bool(position) and position[2] > ARENA_Z
+
+    def _walk_to(self, target, deadline: float) -> bool:
+        """Дойти до точки ровно к сроку.
+
+        Скорость постоянная, поэтому момент старта считается назад от
+        срока: distance / скорость. Если срок уже близко, идём сразу и
+        приходим позже — лучше опоздать, чем бежать вдвое быстрее
+        обычного бега и получить откат.
+        """
+        from logic.delta_teleport import DeltaTeleport, step_for_speed
+
+        position = self._position()
+        if position is None:
+            self._log("нет позиции, идти некуда")
+            return False
+
+        distance = math.dist(position, tuple(float(v) for v in target))
+        start_at = deadline - distance / LEG_SPEED
+        self._log(
+            f"до точки {distance:.0f} м, стартую через {max(0.0, start_at - time.monotonic()):.0f} с"
+        )
+        if not self._wait_until(start_at):
+            return False
+
+        api = getattr(self.bot, "api", None)
+        session = self.session
+        if api is None or not hasattr(api, "_delta_sync_sender"):
+            self._log("движок delta недоступен")
+            return False
+
+        engine = DeltaTeleport(
+            session.players.bot,
+            api._delta_sync_sender,
+            step=step_for_speed(LEG_SPEED, 0.02),
+            interval=0.02,
+            velocity_mode="consistent",
+            jitter=0.0,
+            settle_packets=1,
+            abort_check=lambda: (not self.running) or (not session.connected),
+        )
+
+        was_enabled = bool(getattr(session.sync, "enabled", False))
+        if was_enabled:
+            session.sync.stop()
+        try:
+            result = engine.run(tuple(float(v) for v in target))
+        except Exception as exc:
+            self._log(f"переход упал: {type(exc).__name__}: {exc}")
+            return False
+        finally:
+            if was_enabled and session.connected:
+                session.sync.start()
+
+        status = result.get("status")
+        if status in ("ok", "already_there"):
+            return True
+        self._log(f"переход не вышел: {status}/{result.get('reason')}")
+        return False
+
+    # --- шаги забега -----------------------------------------------------
+
+    def _open_tablet(self) -> bool:
+        self._log("открываю планшет")
+        if not self.session.send_rpc_raw(TABLET_RPC, TABLET_RPC_BODY, "ice_tablet"):
+            return False
+        return self._await(lambda: self._tablet_ready, TABLE_TIMEOUT, "планшет")
+
+    def _choose_section(self) -> bool:
+        self._log("раздел событий")
+        if not self.session.send_json(TABLET_INTERFACE, dict(TABLET_SECTION)):
+            return False
+        return self._await(lambda: self._menu_ready, TABLE_TIMEOUT, "меню мини-игры")
+
+    def _press_play(self) -> bool:
+        """Нажать «играть» и дождаться соперника.
+
+        Возвращает False, если сервер сказал про кулдаун: тогда цикл
+        уходит в паузу, а не в повторное тыканье кнопки.
+        """
+        self._log("жму играть")
+        if not self.session.send_json(MENU_INTERFACE, dict(PLAY_PRESS)):
+            return False
+
+        end = time.monotonic() + MATCH_TIMEOUT
+        while time.monotonic() < end:
+            if not self._active():
+                return False
+            with self._lock:
+                if self._cooldown_left:
+                    return False
+                if self._match_found:
+                    self._log("соперник найден")
+                    return True
+                if self._searching and not self._told_search:
+                    self._told_search = True
+                    self._log("поиск игры пошёл")
+            if self._stop_event.wait(0.2):
+                return False
+        self._log("поиск игры не завершился")
+        return False
+
+    def _enter_game(self) -> bool:
+        self._log("захожу на арену")
+        if not self.session.send_rpc_raw(GAME_RPC, GAME_ENTER, "ice_enter"):
+            return False
+        return self._await(self._on_arena, ARENA_TIMEOUT, "телепорт на арену")
+
+    def _run_course(self) -> bool:
+        """Чекпоинт к пятнадцатой секунде, финиш к тридцать пятой."""
+        started = time.monotonic()
+        self._log("забег начался")
+        if not self._walk_to(CHECKPOINT, started + CHECKPOINT_AT):
+            return False
+        self._log(f"чекпоинт на {time.monotonic() - started:.0f} с")
+        if not self._walk_to(FINISH, started + FINISH_AT):
+            return False
+        self._log(f"финиш на {time.monotonic() - started:.0f} с")
+        return True
+
+    def _take_reward(self) -> bool:
+        """Дождаться окна награды и закрыть его.
+
+        Окно лимита подарков — другое: оно приходит диалогом поверх экрана,
+        его закрывает on_dialog. Здесь именно итог забега с местом и
+        призами.
+        """
+        if not self._await(lambda: self._reward_ready, REWARD_TIMEOUT, "окно награды"):
+            return False
+        with self._lock:
+            self.wins += 1
+        self._log("награда есть, закрываю")
+        self.session.send_json(REWARD_INTERFACE, dict(REWARD_CLOSE))
+        return True
+
+    def _leave_game(self) -> None:
+        self.session.send_rpc_raw(GAME_RPC, GAME_LEAVE, "ice_leave")
+
+    def _cycle(self) -> None:
+        self._reset_cycle()
+        if not self._open_tablet():
+            return
+        if not self._choose_section():
+            return
+        if not self._press_play():
+            return
+        if not self._enter_game():
+            self._leave_game()
+            return
+
+        self.runs += 1
+        try:
+            if self._run_course():
+                self._take_reward()
+        finally:
+            self._leave_game()
+
+    # --- основной цикл ---------------------------------------------------
+
+    def _run_loop(self):
+        self._log("задача запущена")
+        while self.running and not self._stop_event.is_set():
+            if not self._active():
+                if self._stop_event.wait(1.0):
+                    break
+                continue
+            played_before = self.runs
+            try:
+                self._cycle()
+            except Exception as exc:
+                self._log(f"цикл упал: {type(exc).__name__}: {exc}")
+
+            with self._lock:
+                played = self.runs > played_before
+                if self._cooldown_left:
+                    # Сервер сам сказал, сколько ждать: его слово точнее.
+                    pause = self._cooldown_left
+                elif played:
+                    pause = COOLDOWN
+                else:
+                    # Забега не было — кулдаун не наступил, ждать нечего.
+                    pause = RETRY_PAUSE
+                self._cooldown_left = 0.0
+            self._log(f"забегов {self.runs}, побед {self.wins}, пауза {pause:.0f} с")
+            if self._stop_event.wait(pause):
+                break
+        self._log("задача остановлена")

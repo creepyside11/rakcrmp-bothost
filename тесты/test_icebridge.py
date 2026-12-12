@@ -1,0 +1,439 @@
+"""Тесты задачи «Ледяные мосты»: сверка с записью и порядок пакетов."""
+
+import math
+import unittest
+from unittest import mock
+
+from logic import icebridge
+from logic.icebridge import IceBridgeTask
+from logic.settings import KNOWN_TASKS, QUIET_TASKS
+
+
+# Позиция на старте моста — из записи, первый кадр после rpc 357.
+START = (-1159.49, 76.28, 1224.49)
+
+
+class FakeSession:
+    connected = True
+
+    def __init__(self):
+        self.json_calls = []
+        self.rpc_calls = []
+        self.sync = mock.Mock(enabled=False)
+        self.players = mock.Mock()
+
+    def send_json(self, interface_id, data, **kwargs):
+        self.json_calls.append((interface_id, dict(data)))
+        return True
+
+    def send_rpc_raw(self, rpc_id, payload=b"", name=""):
+        self.rpc_calls.append((rpc_id, bytes(payload)))
+        return True
+
+
+class FakeBot:
+    def __init__(self):
+        self.session = FakeSession()
+        self.api = mock.Mock()
+        self.menu_answerer = mock.Mock()
+        self.menu_answerer.answer = mock.Mock(return_value=True)
+        self.stopping = False
+        self.is_banned = False
+        self.manual_web_control = False
+        self.lua_ui_control = False
+        self.position = START
+        self.logs = []
+        self.api.getbotposition = lambda: self.position
+
+    def add_log(self, text):
+        self.logs.append(text)
+
+
+def make_task():
+    bot = FakeBot()
+    task = IceBridgeTask(bot)
+    task.running = True
+    return task, bot
+
+
+class PacketShapes(unittest.TestCase):
+    """Тела пакетов обязаны совпадать с записью побайтово."""
+
+    def test_tablet_rpc_matches_the_capture(self):
+        # В записи: >> rpc 413 0e00000004 — за 30 мс до планшета.
+        self.assertEqual(icebridge.TABLET_RPC, 413)
+        self.assertEqual(icebridge.TABLET_RPC_BODY, b"\x0e\x00\x00\x00\x04")
+
+    def test_interface_payloads_match_the_capture(self):
+        self.assertEqual(icebridge.TABLET_INTERFACE, 113)
+        self.assertEqual(icebridge.TABLET_SECTION, {"a": 24, "o": 1})
+        self.assertEqual(icebridge.MENU_INTERFACE, 30)
+        self.assertEqual(icebridge.PLAY_PRESS, {"b": 4, "id": 2, "t": 5})
+        self.assertEqual(icebridge.REWARD_INTERFACE, 128)
+        self.assertEqual(icebridge.REWARD_CLOSE, {"c": 1})
+        self.assertEqual(icebridge.MATCH_INTERFACE, 130)
+
+    def test_game_gate_bodies(self):
+        self.assertEqual(icebridge.GAME_RPC, 357)
+        self.assertEqual(icebridge.GAME_ENTER, b"\x01")
+        self.assertEqual(icebridge.GAME_LEAVE, b"\x00")
+
+    def test_bridge_points(self):
+        self.assertEqual(icebridge.CHECKPOINT, (-1159.5, 11.90, 1224.5))
+        self.assertEqual(icebridge.FINISH, (-1159.4, -53.20, 1224.2))
+
+    def test_checkpoint_is_the_middle_of_the_bridge(self):
+        # Старт, чекпоинт и финиш из записи лежат на одной линии вдоль Y.
+        before = START[1] - icebridge.CHECKPOINT[1]
+        after = icebridge.CHECKPOINT[1] - icebridge.FINISH[1]
+        self.assertAlmostEqual(before, after, delta=2.0)
+
+    def test_speed_and_timings_agree(self):
+        """Пауза в пять секунд обязана вытекать из скорости и расстояния.
+
+        До чекпоинта 64 метра, бег 6.4 м/с — десять секунд. Значит идти
+        надо на пятой секунде, ровно как в требованиях. Если кто-то
+        поменяет скорость или координату, тест скажет, что тайминги
+        разъехались.
+        """
+        distance = math.dist(START, icebridge.CHECKPOINT)
+        walk = distance / icebridge.LEG_SPEED
+        start_at = icebridge.CHECKPOINT_AT - walk
+        self.assertAlmostEqual(distance, 64.4, delta=1.0)
+        self.assertAlmostEqual(start_at, 5.0, delta=1.0)
+
+    def test_second_leg_fits_before_the_finish(self):
+        # Пока идёт первая нога, сервер уже не двигает бота; вторая нога
+        # должна успеть до финиша без разгона выше обычного бега.
+        distance = math.dist(icebridge.CHECKPOINT, icebridge.FINISH)
+        walk = distance / icebridge.LEG_SPEED
+        start_at = icebridge.FINISH_AT - walk
+        self.assertGreater(start_at, icebridge.CHECKPOINT_AT)
+        self.assertAlmostEqual(walk, 10.2, delta=1.5)
+
+
+class ServerReplies(unittest.TestCase):
+    """Флаги ставятся по ответам сервера, а не по таймеру."""
+
+    def test_tablet_open_needs_action_one(self):
+        task, _ = make_task()
+        task._consume(113, {"c": 1})
+        self.assertFalse(task._tablet_ready)
+
+        task._consume(113, {"a": 1, "o": 1, "d": {}})
+        self.assertTrue(task._tablet_ready)
+
+    def test_menu_open(self):
+        task, _ = make_task()
+        task._consume(30, {"a": 0, "bc": 172, "o": 1})
+        self.assertTrue(task._menu_ready)
+
+    def test_match_states(self):
+        task, _ = make_task()
+        task._consume(130, {"o": 1, "s": "search"})
+        self.assertTrue(task._searching)
+        self.assertFalse(task._match_found)
+
+        task._consume(130, {"s": "match_found"})
+        self.assertTrue(task._match_found)
+
+    def test_reward_window(self):
+        task, _ = make_task()
+        task._consume(128, {"o": 1, "rar": 1, "tit": "Поздравляем! Ты занял 1 место!"})
+        self.assertTrue(task._reward_ready)
+
+    def test_cooldown_is_read_from_the_notification(self):
+        task, _ = make_task()
+        task._consume(13, {"t": 2, "d": 4, "i": "Игра Вам недоступна. Осталось: 0:18"})
+        # Запрошен запас: 18 секунд сервера меньше минуты пятнадцати.
+        self.assertEqual(task._cooldown_left, icebridge.COOLDOWN)
+
+    def test_cooldown_keeps_a_long_server_value(self):
+        task, _ = make_task()
+        task._consume(13, {"i": "Игра Вам недоступна. Осталось: 3:05"})
+        self.assertEqual(task._cooldown_left, 185.0)
+
+    def test_checkpoint_notice_is_not_a_cooldown(self):
+        task, _ = make_task()
+        task._consume(13, {"t": 3, "d": 3, "i": "Тебе начислена награда за чекпоинт"})
+        self.assertEqual(task._cooldown_left, 0.0)
+
+    def test_colour_codes_do_not_break_the_cooldown(self):
+        task, _ = make_task()
+        task._consume(13, {"i": "Игра Вам {FFFF00}недоступна. {FFFFFF}Осталось: {FFFF00}0:42"})
+        self.assertEqual(task._cooldown_left, icebridge.COOLDOWN)
+
+    def test_odd_payloads_do_not_raise(self):
+        task, _ = make_task()
+        for payload in (None, "text", 42, [], {}):
+            task.on_receive_json(113, payload)
+            task.on_receive_json(13, payload)
+
+
+class CycleOrder(unittest.TestCase):
+    """Полный цикл: порядок интерфейсов и RPC как в записи."""
+
+    def _run(self, task, bot):
+        # Сервер отвечает на каждый шаг, как на живой игре.
+        def send_json(interface_id, data, **kwargs):
+            bot.session.json_calls.append((interface_id, dict(data)))
+            if interface_id == icebridge.TABLET_INTERFACE:
+                task._consume(icebridge.MENU_INTERFACE, {"a": 0, "o": 1})
+            elif interface_id == icebridge.MENU_INTERFACE:
+                task._consume(icebridge.MATCH_INTERFACE, {"o": 1, "s": "search"})
+                task._consume(icebridge.MATCH_INTERFACE, {"s": "match_found"})
+            return True
+
+        def send_rpc_raw(rpc_id, payload=b"", name=""):
+            bot.session.rpc_calls.append((rpc_id, bytes(payload)))
+            if rpc_id == icebridge.TABLET_RPC:
+                task._consume(icebridge.TABLET_INTERFACE, {"a": 1, "o": 1})
+            elif rpc_id == icebridge.GAME_RPC and bytes(payload) == icebridge.GAME_ENTER:
+                bot.position = (-1159.49, 76.28, 1224.49)
+            return True
+
+        bot.session.send_json = send_json
+        bot.session.send_rpc_raw = send_rpc_raw
+
+        walked = []
+
+        def walk_to(target, deadline):
+            walked.append((target, deadline))
+            bot.position = tuple(float(v) for v in target)
+            if target == icebridge.FINISH:
+                task._consume(
+                    icebridge.REWARD_INTERFACE,
+                    {"o": 1, "tit": "Поздравляем! Ты занял 1 место!"},
+                )
+            return True
+
+        task._walk_to = walk_to
+        task._cycle()
+        return walked
+
+    def test_interfaces_and_rpcs_go_in_the_capture_order(self):
+        task, bot = make_task()
+        self._run(task, bot)
+
+        self.assertEqual(
+            bot.session.rpc_calls,
+            [
+                (413, icebridge.TABLET_RPC_BODY),
+                (357, icebridge.GAME_ENTER),
+                (357, icebridge.GAME_LEAVE),
+            ],
+        )
+        self.assertEqual(
+            bot.session.json_calls,
+            [
+                (113, icebridge.TABLET_SECTION),
+                (30, icebridge.PLAY_PRESS),
+                (128, icebridge.REWARD_CLOSE),
+            ],
+        )
+
+    def test_both_legs_are_walked(self):
+        task, bot = make_task()
+        walked = self._run(task, bot)
+
+        self.assertEqual([step[0] for step in walked], [icebridge.CHECKPOINT, icebridge.FINISH])
+        checkpoint_deadline, finish_deadline = walked[0][1], walked[1][1]
+        self.assertAlmostEqual(finish_deadline - checkpoint_deadline,
+                               icebridge.FINISH_AT - icebridge.CHECKPOINT_AT, places=6)
+
+    def test_a_win_is_counted(self):
+        task, bot = make_task()
+        self._run(task, bot)
+
+        self.assertEqual(task.runs, 1)
+        self.assertEqual(task.wins, 1)
+
+    def test_the_arena_is_left_even_when_the_course_fails(self):
+        task, bot = make_task()
+        task._walk_to = lambda target, deadline: False
+        task._consume = lambda interface_id, data: None
+
+        def send_json(interface_id, data, **kwargs):
+            bot.session.json_calls.append((interface_id, dict(data)))
+            if interface_id == icebridge.TABLET_INTERFACE:
+                task._menu_ready = True
+            elif interface_id == icebridge.MENU_INTERFACE:
+                task._match_found = True
+            return True
+
+        def send_rpc_raw(rpc_id, payload=b"", name=""):
+            bot.session.rpc_calls.append((rpc_id, bytes(payload)))
+            if rpc_id == icebridge.TABLET_RPC:
+                task._tablet_ready = True
+            elif rpc_id == icebridge.GAME_RPC and bytes(payload) == icebridge.GAME_ENTER:
+                bot.position = (-1159.49, 76.28, 1224.49)
+            return True
+
+        bot.session.send_json = send_json
+        bot.session.send_rpc_raw = send_rpc_raw
+        task._cycle()
+
+        self.assertIn((357, icebridge.GAME_LEAVE), bot.session.rpc_calls)
+        self.assertEqual(task.wins, 0)
+
+    def test_cooldown_stops_the_press(self):
+        task, bot = make_task()
+
+        def send_json(interface_id, data, **kwargs):
+            bot.session.json_calls.append((interface_id, dict(data)))
+            if interface_id == icebridge.TABLET_INTERFACE:
+                task._menu_ready = True
+            elif interface_id == icebridge.MENU_INTERFACE:
+                task._consume(13, {"i": "Игра Вам недоступна. Осталось: 0:30"})
+            return True
+
+        def send_rpc_raw(rpc_id, payload=b"", name=""):
+            bot.session.rpc_calls.append((rpc_id, bytes(payload)))
+            if rpc_id == icebridge.TABLET_RPC:
+                task._tablet_ready = True
+            return True
+
+        bot.session.send_json = send_json
+        bot.session.send_rpc_raw = send_rpc_raw
+
+        self.assertFalse(task._press_play())
+        # В игру не заходим, RPC входа не уходит.
+        self.assertNotIn((357, icebridge.GAME_ENTER), bot.session.rpc_calls)
+
+
+class WindowsOnTop(unittest.TestCase):
+    """Окно лимита подарков закрывается, капча — нет."""
+
+    def test_plain_window_is_closed(self):
+        task, bot = make_task()
+        task.on_dialog(5, 0, "Лимит подарков", "Вы получили максимум подарков сегодня", "Ок", "")
+
+        bot.menu_answerer.answer.assert_called_once()
+        kwargs = bot.menu_answerer.answer.call_args.kwargs
+        self.assertEqual(kwargs["response"], 1)
+
+    def test_captcha_is_left_alone(self):
+        task, bot = make_task()
+        task.on_dialog(5, 0, "Проверка", "Введите капчу", "Ок", "")
+
+        bot.menu_answerer.answer.assert_not_called()
+
+    def test_lists_are_not_touched(self):
+        # style != 0 — список или ввод: у них кнопки значат выбор, а не «ок».
+        task, bot = make_task()
+        task.on_dialog(5, 2, "Лимит подарков", "текст", "Ок", "Отмена")
+
+        bot.menu_answerer.answer.assert_not_called()
+
+    def test_stopped_task_answers_nothing(self):
+        task, bot = make_task()
+        task.running = False
+        task.on_dialog(5, 0, "Лимит подарков", "текст", "Ок", "")
+
+        bot.menu_answerer.answer.assert_not_called()
+
+
+class OnTheWire(unittest.TestCase):
+    """Собранный пакет обязан читаться обратно теми же полями.
+
+    Проверяем не константы, а весь путь: заголовок RPC (9 бит id, длина),
+    JSON-интерфейс и разбор. Ошибка в битах заголовка даёт валидный пакет с
+    чужим номером — сервер молчит, а в логе всё выглядит отправленным.
+    """
+
+    def test_tablet_rpc_round_trips(self):
+        from samp.packets import PacketBuilder, RPCBuilder
+        from samp.parsers import parse_packet
+
+        packet = PacketBuilder.rpc(RPCBuilder.create(icebridge.TABLET_RPC, icebridge.TABLET_RPC_BODY))
+        parsed = parse_packet(packet)
+
+        self.assertEqual(parsed.get("rpc_id"), icebridge.TABLET_RPC)
+        self.assertEqual(parsed.get("payload"), icebridge.TABLET_RPC_BODY)
+
+    def test_game_gate_round_trips(self):
+        from samp.packets import PacketBuilder, RPCBuilder
+        from samp.parsers import parse_packet
+
+        for body in (icebridge.GAME_ENTER, icebridge.GAME_LEAVE):
+            packet = PacketBuilder.rpc(RPCBuilder.create(icebridge.GAME_RPC, body))
+            parsed = parse_packet(packet)
+            self.assertEqual(parsed.get("rpc_id"), icebridge.GAME_RPC)
+            self.assertEqual(parsed.get("payload"), body)
+
+    def test_interface_payloads_round_trip(self):
+        from samp.interfaces import build_json_packet
+        from samp.parsers import parse_packet
+
+        pairs = (
+            (icebridge.TABLET_INTERFACE, icebridge.TABLET_SECTION),
+            (icebridge.MENU_INTERFACE, icebridge.PLAY_PRESS),
+            (icebridge.REWARD_INTERFACE, icebridge.REWARD_CLOSE),
+        )
+        for interface_id, data in pairs:
+            parsed = parse_packet(build_json_packet(interface_id, data))
+            self.assertEqual(parsed.get("interface_id"), interface_id)
+            self.assertEqual(parsed.get("json"), data)
+
+
+
+class LoopPauses(unittest.TestCase):
+    """Пауза между попытками зависит от того, был ли забег на самом деле."""
+
+    def _run_once(self, cycle):
+        task, bot = make_task()
+        task._cycle = cycle
+        waited = []
+        task._stop_event = mock.Mock()
+        task._stop_event.is_set.return_value = False
+
+        def stop_after_first_pause(seconds):
+            waited.append(seconds)
+            return True
+
+        task._stop_event.wait.side_effect = stop_after_first_pause
+        task._run_loop()
+        return waited
+
+    def test_nothing_played_means_a_short_retry(self):
+        waited = self._run_once(lambda: None)
+
+        self.assertEqual(waited[0], icebridge.RETRY_PAUSE)
+        self.assertLess(waited[0], icebridge.COOLDOWN)
+
+    def test_a_played_run_waits_the_full_cooldown(self):
+        task, bot = make_task()
+        waited = []
+        task._stop_event = mock.Mock()
+        task._stop_event.is_set.return_value = False
+        task._stop_event.wait.side_effect = lambda s: (waited.append(s), True)[1]
+        task._cycle = lambda: setattr(task, "runs", task.runs + 1)
+
+        task._run_loop()
+
+        self.assertEqual(waited[0], icebridge.COOLDOWN)
+
+    def test_the_server_number_wins(self):
+        task, bot = make_task()
+        waited = []
+        task._stop_event = mock.Mock()
+        task._stop_event.is_set.return_value = False
+        task._stop_event.wait.side_effect = lambda s: (waited.append(s), True)[1]
+
+        def cycle():
+            task._cooldown_left = 42.0
+
+        task._cycle = cycle
+        task._run_loop()
+
+        self.assertEqual(waited[0], 42.0)
+
+
+class Registry(unittest.TestCase):
+    def test_task_is_known_and_quiet(self):
+        self.assertIn(icebridge.TASK_KEY, KNOWN_TASKS)
+        self.assertIn(icebridge.TASK_KEY, QUIET_TASKS)
+
+
+if __name__ == "__main__":
+    unittest.main()

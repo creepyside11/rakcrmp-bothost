@@ -184,6 +184,28 @@ class SampSession:
         self._emit_callback("onSendJSON", interface_id, data, key=interface_id)
         return True
 
+    def send_rpc_raw(self, rpc_id: int, payload: bytes = b"", name: str = "") -> bool:
+        """Отправить RPC по номеру с готовым телом.
+
+        Нужен там, где пакет разобран по записи, но смысл полей ещё не
+        назван: событие и мини-игры шлют RPC, которых нет в таблице
+        builders. Обёртка держит проверку id в 9 бит и запись в трассировку
+        в одном месте, вместо копии в каждой задаче.
+        """
+        if not self.connected:
+            return False
+        from samp.packets import RPCBuilder
+
+        try:
+            body = RPCBuilder.create(int(rpc_id), bytes(payload))
+        except ValueError as exc:
+            logger.info(f"RPC {rpc_id} не отправлен: {exc}")
+            return False
+        self._sender.send(
+            PacketBuilder.rpc(body), packet_name=name or f"rpc_{int(rpc_id)}"
+        )
+        return True
+
     def send_dialog_response(
         self,
         dialog_id: int,

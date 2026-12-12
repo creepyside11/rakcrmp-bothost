@@ -782,6 +782,8 @@ class TelegramBotController:
             "farm": "🍎 Ферма",
             "level_check": "📊 Проверка уровня",
             "loader": "📦 Грузчик",
+            # Событие: забег по льду с чекпоинтом и подарком.
+            "icebridge": "❄️ Ледяные мосты",
             # Реклама: аккаунт закрепляется за режимом и переключать его
             # потом нельзя — так и задумано, это отдельный пул.
             "ad": "📣 Реклама",
@@ -2295,6 +2297,7 @@ class TelegramBotController:
                     "bus": "🚌 Автобус", "farm": "🍎 Ферма",
                     "level_check": "📊 Проверка уровня",
                     "loader": "📦 Грузчик",
+                    "icebridge": "❄️ Ледяные мосты",
                     "stop": "⏸ Без задачи",
                 }
                 buttons = [
@@ -2589,6 +2592,7 @@ class TelegramBotController:
                 )
                 markup.row(
                     types.InlineKeyboardButton("📊 Проверка уровня", callback_data=f"set_task:{bid}:{page}:level_check", style="primary"),
+                    types.InlineKeyboardButton("❄️ Ледяные мосты", callback_data=f"set_task:{bid}:{page}:icebridge", style="primary"),
                     types.InlineKeyboardButton("📣 Реклама", callback_data=f"set_task:{bid}:{page}:ad", style="primary")
                 )
                 markup.row(
