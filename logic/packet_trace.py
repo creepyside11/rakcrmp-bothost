@@ -59,7 +59,13 @@ _DIRECTIONS = {"in": "📥", "out": "📤"}
 # Синхронизация позиции идёт 50 раз в секунду и вытеснила бы из буфера
 # меню и капчу за пару секунд. Для разбора устройства она бесполезна,
 # поэтому в трафик не пишется.
-NOISE_PACKETS = frozenset({0x1C, 0x1D, 0x1E, 0x20})
+NOISE_PACKETS = frozenset({0x1C, 0x1D, 0x1E, 0x20, 0x26})
+
+# Постоянный фон не по id, а по имени: взгляд раз в секунду и пустой пульс
+# раз в пять секунд. Разбирать в них нечего, зато буфер на 900 записей они
+# выедают целиком — при таком темпе полезная история кончается за
+# пятнадцать минут, и в панели вместо меню с капчей остаётся один взгляд.
+QUIET_NAMES = frozenset({"aim_sync", "keepalive_pulse"})
 
 
 def _printable(body: bytes) -> str:
@@ -103,7 +109,7 @@ def record(direction: str, session, body: bytes, *, name: str | None = None) -> 
         if not body:
             return
         packet_id = body[0]
-        if packet_id in NOISE_PACKETS:
+        if packet_id in NOISE_PACKETS or name in QUIET_NAMES:
             return
         if name:
             label = name

@@ -35,6 +35,9 @@ PACKET_DELIVERY = {
     "interface_register_gender": (REL, PRI_SYS, 0),
     "interface_register_skin": (REL, PRI_SYS, 0),
     "interface_register_finish": (REL, PRI_SYS, 0),
+    # Отпечаток устройства: клиент шлёт его сразу после входа и
+    # ответа не ждёт, поэтому MEDIUM — окно подтверждений не тратится.
+    "interface_device_info": (REL, PRI_MED, 0),
     "interface_cinematic_stop": (REL, PRI_HIGH, 0),
     "interface_sync": (REL_ORD, PRI_MED, 0),
     # Синхронизация позиции — SYSTEM_PRIORITY не ради приоритета, а ради
@@ -47,6 +50,13 @@ PACKET_DELIVERY = {
     "player_sync": (UNREL_SEQ, PRI_SYS, 0),
     "vehicle_sync": (UNREL_SEQ, PRI_SYS, 0),
     "passenger_sync": (UNREL_SEQ, PRI_SYS, 0),
+    # Взгляд камеры: клиент шлёт его раз в секунду, как и синк позиции, и
+    # так же не ждёт подтверждения. Потеря одного пакета ничего не значит —
+    # через секунду уйдёт следующий.
+    "aim_sync": (UNREL_SEQ, PRI_SYS, 0),
+    # Пустой пакет-пульс раз в пять секунд. Подтверждений не требует,
+    # поэтому UNRELIABLE: надёжная доставка тут только тратила бы окно.
+    "keepalive_pulse": (UNREL, PRI_MED, 0),
     "connection_request": (REL, PRI_SYS, 0),
     "auth_key_response": (REL, PRI_SYS, 0),
     "new_incoming_connection": (REL, PRI_HIGH, 0),

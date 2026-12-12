@@ -58,6 +58,7 @@ from samp.session import SampSession
 from samp.sync import PlayerSyncScheduler
 from logic.baninfo import is_ip_block
 from logic.registration import RegistrationConfig
+from logic.device_id import device_key, ensure_device
 from logic.json_ui import JsonUIConfig
 from logic.events import emitter
 from logic import account_log
@@ -1076,6 +1077,21 @@ class BotInstance:
             handshake_options=(
                 projects_mod.raknet_options() if project is not None else {}
             ),
+        )
+
+        # Отпечаток устройства: свой и постоянный на аккаунт.
+        #
+        # Живой клиент после пароля сообщает серверу firebase/appmetrica/
+        # adjust/android_id/ad_id (iid=38, t=9). Без этого аккаунт для
+        # сервера — клиент без устройства.
+        #
+        # Значение берётся из device_ids.json по ключу проекта, сервера и
+        # ника: переживает выключение аккаунта, его удаление из реестра и
+        # перезапуск бота. Один и тот же телефон не должен превращаться в
+        # новый после каждой перезагрузки.
+        project_key = getattr(project, "key", "") if project is not None else ""
+        self.session.device = ensure_device(
+            device_key(project_key, self.server_name, self.nickname)
         )
 
         self.api = BotAPI(self.session)

@@ -16,6 +16,7 @@ from logic.managers import ServerInfo, AllPlayersInfo, ChatInfo, StreamInfo
 from logic.events import emitter
 from logic.registration import AutoRegistration, RegistrationConfig
 from logic.json_ui import JsonUI, JsonUIConfig
+from logic.keepalive import KeepAlive
 from .interfaces import build_json_packet
 
 ENTER_VEHICLE_SYNC_STATE_DELAY = 3.0
@@ -100,6 +101,14 @@ class SampSession:
 
         self.sync = sync_scheduler
         self.sync.session = self
+
+        # Взгляд и пустой пакет-пульс: то, что живой клиент шлёт постоянно,
+        # а мы не слали вообще. Свои сроки, отдельно от сетки кадров синка.
+        self.keepalive = KeepAlive(self)
+
+        # Отпечаток устройства для интерфейса 38 (t=9). Ставит BotInstance
+        # перед подключением; без него пакет просто не отправляется.
+        self.device = {}
 
         self._server_challenge = None
 
@@ -313,6 +322,7 @@ class SampSession:
                         sync_start = time.monotonic()
                         self._maybe_queue_rpc_spawn()
                         self.sync.tick()
+                        self.keepalive.tick()
                         self._api_autopickup_tick()
                         self._maybe_send_update_scores_and_pings()
                         sync_elapsed = time.monotonic() - sync_start
@@ -561,6 +571,7 @@ class SampSession:
         self.connected = False
         self._background_recv_enabled = False
         self.sync.stop()
+        self.keepalive.stop()
         self._stop_network_loop()
 
         try:
@@ -587,6 +598,7 @@ class SampSession:
 
         self._background_recv_enabled = False
         self.sync.stop()
+        self.keepalive.stop()
         self._stop_network_loop()
 
     def _check_server_silence_timeout(self) -> None:
@@ -638,6 +650,7 @@ class SampSession:
         self.spawn_handshake_requested = False
 
         self.sync.reset()
+        self.keepalive.reset()
 
         self._next_update_scores_pings_time = 0.0
         with self._scores_pings_request_lock:
@@ -833,6 +846,7 @@ class SampSession:
         )
 
         self.sync.start()
+        self.keepalive.start()
         if self._update_scores_pings_continuous:
             self._next_update_scores_pings_time = (
                 time.time() + float(self._update_scores_pings_interval)
@@ -1158,6 +1172,7 @@ class SampSession:
         self.connected = False
         self._background_recv_enabled = False
         self.sync.stop()
+        self.keepalive.stop()
         self._stop_network_loop()
         self._reset_protocol_runtime_state()
 
@@ -1331,6 +1346,7 @@ class SampSession:
         self.connected = False
         self._background_recv_enabled = False
         self.sync.stop()
+        self.keepalive.stop()
         self._stop_network_loop()
 
         try:

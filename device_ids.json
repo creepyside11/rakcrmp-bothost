@@ -1,0 +1,58 @@
+{
+  "br|TOLYATTI|dubl_test": {
+    "ad_id": "1b25afb8-50de-4a5d-a1bc-6eaef67f67e6",
+    "adjust_id": "0ca56ca8fa3258a90e77a58f38439d03",
+    "android_id": "e27064ce5832f40c",
+    "appmetrica_device_id": "6041616034670412768",
+    "firebase_app_instance_id": "076bcf20d4f93531fcd087197e8b1d94",
+    "id": "MTV_poSrOwZwwFUj5h1CKw"
+  },
+  "br|TOLYATTI|pervyj_save": {
+    "ad_id": "7895b91f-cf56-46a0-ad13-818b9d614e35",
+    "adjust_id": "96b1fe99360a3e44bb6faba60d0f274b",
+    "android_id": "f592429c030ce155",
+    "appmetrica_device_id": "3637978608334148911",
+    "firebase_app_instance_id": "8dd517028980bc31a871f8031807bb14",
+    "id": "DO1iNjTXVRCr9QnIhTNNuQ"
+  },
+  "br|TOLYATTI|pervyj_test": {
+    "ad_id": "f68ba1cf-4c53-43b9-b23f-54b666b63542",
+    "adjust_id": "323f854e30726d4e4dcf79bf2172a25c",
+    "android_id": "8b456b537b24cb3e",
+    "appmetrica_device_id": "8090790695289395257",
+    "firebase_app_instance_id": "502464efb96fb3bc0a88f1c1711100c9",
+    "id": "TVErXU_rAQMWukMSIPeEzw"
+  },
+  "br|TOLYATTI|registr_test": {
+    "ad_id": "67a41534-09bd-4656-9c04-e772d1e66cb0",
+    "adjust_id": "4da8fea074c1a87b4ffb39545c8521d2",
+    "android_id": "ffa7df3720743a9d",
+    "appmetrica_device_id": "6522307930202692278",
+    "firebase_app_instance_id": "6777537d1ade9e947b5031ad137b5074",
+    "id": "bz-MKurlB8rPwTcxQJ-tMQ"
+  },
+  "br|TOLYATTI|tmp_save": {
+    "ad_id": "2cb919e4-c0f8-43b9-b5d8-428518e317c4",
+    "adjust_id": "973a8da056da797d523b4df793564c45",
+    "android_id": "a785a9aae482cc48",
+    "appmetrica_device_id": "9360294290995549906",
+    "firebase_app_instance_id": "8099d76fdc34692c15ed8f665d201d03",
+    "id": "oyhap6E1WyIYOUddmdtuVg"
+  },
+  "br|TOLYATTI|vtoroj_save": {
+    "ad_id": "99a83319-9f28-4929-a1c0-972de633fd62",
+    "adjust_id": "2d7b25c8fc027f48d37a7eb8de0278e8",
+    "android_id": "a4ada58089ef703c",
+    "appmetrica_device_id": "7455720142983269578",
+    "firebase_app_instance_id": "b9234df59dabcf98f7a90d312b94b7ff",
+    "id": "Ih9pYsryjHlf_ofAxTU67w"
+  },
+  "br|TOLYATTI|vtoroj_test": {
+    "ad_id": "5a1e7c35-3b74-4f61-9fce-ccfb832af52e",
+    "adjust_id": "9c735b2b2263fa2f4e19f7027b17d760",
+    "android_id": "c5500cc7bf5c2096",
+    "appmetrica_device_id": "5292642611275212304",
+    "firebase_app_instance_id": "b941495d6f4e0a2218e3209da14784e5",
+    "id": "bWvXnzLib-AkQ6d6CiLUaA"
+  }
+}

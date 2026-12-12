@@ -441,7 +441,12 @@ class PacketPayloadBuilder:
     @staticmethod
     def new_incoming_connection(server_ip: str, server_port: int) -> bytes:
         ip_bytes = socket.inet_aton(server_ip)
-        port_bytes = struct.pack(">H", server_port)
+        # Порт — младшим байтом вперёд. Клиент на 5125 (0x1405) пишет
+        # 05 14, а не 14 05; проверено на двух серверах в записях:
+        #   сервер 80.66.82.124 -> 50 42 52 7c 05 14 00
+        #   сервер 80.66.82.83  -> 50 42 52 53 05 14 00
+        # Здесь стоял ">H", и уходило 14 05 — сервер получал порт 1285.
+        port_bytes = struct.pack("<H", server_port)
 
         return (
             ip_bytes +

@@ -5,6 +5,7 @@ from collections import deque
 from dataclasses import dataclass, field
 
 from core import logger
+from logic.device_id import auth_payload
 from samp.interfaces import InterfaceID
 
 
@@ -76,6 +77,21 @@ class AutoRegistration:
         self._queue.extend(steps)
         self.next_send = self.clock() + self.config.step_delay
 
+    def _schedule_device(self):
+        """Отпечаток устройства сразу после входа (iid=38, t=9).
+
+        В записи клиент шлёт его через 0.85 с после подтверждения пароля.
+        Здесь ту же паузу даёт step_delay очереди, так что отдельный
+        таймер не нужен.
+
+        Нет отпечатка — молча пропускаем: аккаунт должен уметь войти и без
+        него, иначе битый device_ids.json остановит всю ферму.
+        """
+        payload = auth_payload(getattr(self.session, 'device', None))
+        if not payload:
+            return
+        self._schedule((payload, 'device', False))
+
     def _gender(self):
         self._schedule(({'t': 3, 'r': self.config.gender}, 'gender', True))
 
@@ -119,6 +135,7 @@ class AutoRegistration:
                                ({'c': 1}, 'finish', False))
             elif step == 'login':
                 self._state('authenticated')
+                self._schedule_device()
                 # Здесь раньше жил слепой _trigger_spawn: через 0.5с после
                 # логина он слал request_class, ещё через 0.4с — spawn, и
                 # повторял это до трёх раз, не глядя на экран.
@@ -159,6 +176,7 @@ class AutoRegistration:
                 'gender': 'interface_register_gender',
                 'skin': 'interface_register_skin',
                 'finish': 'interface_register_finish',
+                'device': 'interface_device_info',
             }[step]
             if not self.session.send_json(InterfaceID.AUTH, data, packet_name=packet_name):
                 return

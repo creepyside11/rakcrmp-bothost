@@ -537,7 +537,11 @@ class SampPacketHandler:
         self.session.mark_init_game_received()
         self.session._emit_callback("onconnect")
 
-        self.session.send_rpc_request_class(0)
+        # Класс 1, а не 0: клиент в записи просит именно его
+        # (RPC 361, тело 01 00 00 00). Сколько классов реально есть на
+        # сервере, решает _choose_wclass — если их меньше двух, он всё
+        # равно отдаст 0 и поведение не изменится.
+        self.session.send_rpc_request_class(1)
 
     def _handle_open_connection_cookie(self, result: dict) -> None:
         if result.get("type") != "open_connection_cookie":
