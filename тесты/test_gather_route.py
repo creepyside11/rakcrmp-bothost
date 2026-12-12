@@ -171,6 +171,61 @@ class CalibrationTests(unittest.TestCase):
         self.assertNotEqual(a, c)
 
 
+class WorldTests(unittest.TestCase):
+    """Подтверждение мира не должно ждать площадку."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.env = mock.patch.dict(os.environ, {"RAKCRMP_DATA_DIR": self.dir})
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+
+    def _task(self, pos):
+        bot = FakeBot(pos)
+        task = GatherRouteTask(bot)
+        task.running = True
+        task._stop_event = threading.Event()
+        task.SETTLE = 0.0
+        task.SPAWN_LIMIT = 5.0
+        return bot, task
+
+    def test_zero_position_is_not_world(self):
+        self.assertFalse(gather_route.has_position((0.0, 0.0, 0.0)))
+        self.assertFalse(gather_route.has_position(None))
+        self.assertFalse(gather_route.has_position((0.0, 0.0)))
+
+    def test_real_position_is_world(self):
+        self.assertTrue(gather_route.has_position((2744.2, -2316.6, 18.1)))
+
+    def test_station_far_from_area_still_confirms_world(self):
+        """Вокзал в километре — это не «мир не загружен», а «надо лететь».
+
+        Раньше здесь ждалось попадание на площадку, и запуск на вокзале
+        съедал весь таймаут целиком.
+        """
+        bot, task = self._task((500.0, 500.0, 10.0))
+        task._wait = lambda seconds: False
+        self.assertTrue(task._wait_world())
+        self.assertTrue(any("не на площадке" in line for line in bot.logs),
+                        f"в логе нет пометки: {bot.logs}")
+
+    def test_at_area_confirms_world(self):
+        bot, task = self._task((2744.2, -2316.6, 18.1))
+        task._wait = lambda seconds: False
+        self.assertTrue(task._wait_world())
+        self.assertTrue(any("на площадке" in line for line in bot.logs))
+
+    def test_zero_position_waits_then_gives_up(self):
+        bot, task = self._task((0.0, 0.0, 0.0))
+        # Таймаут короткий: цикл крутится вживую, ждать пять секунд нечего.
+        task.SPAWN_LIMIT = 0.2
+        task._wait = lambda seconds: False
+        self.assertTrue(task._wait_world())
+        self.assertTrue(any("не подтвердился" in line for line in bot.logs))
+
+
 class LoopTests(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()

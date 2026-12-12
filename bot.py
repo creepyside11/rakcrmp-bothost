@@ -1584,9 +1584,13 @@ class BotInstance:
             self.active_task.start()
             return "Рекламный бот запущен (обучение → мир → чат)"
         elif task_type in ("gather", "collect", "сбор"):
-            self.active_task = GatherRouteTask(self)
+            self.active_task = GatherRouteTask(self, "gather")
             self.active_task.start()
             return "Сбор по точкам запущен (круг из 3 точек)"
+        elif task_type in ("gather2", "сбор2"):
+            self.active_task = GatherRouteTask(self, "gather2")
+            self.active_task.start()
+            return "Сбор по точкам #2 запущен (круг из 12 точек)"
         elif task_type == LEVEL_CHECK_TASK:
             if not (self.session and self.session.connected and "В игре" in self.status):
                 return "Проверка уровня начнётся после входа"
@@ -1598,7 +1602,7 @@ class BotInstance:
         else:
             return ("Неизвестный тип задачи. Доступно: 'lvl', 'lvl_old', 'quest', "
                 "'mine', 'factory', 'bus', 'farm', 'level_check', 'ad', "
-                "'gather', 'stop'")
+                "'gather', 'gather2', 'stop'")
 
     def stop(self, banned: bool = False):
         with getattr(self, "_connection_lock", nullcontext()):

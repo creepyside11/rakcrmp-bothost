@@ -55,7 +55,7 @@ GRANT_TYPE = 5                 # {"o":1,"t":5,"i":"Вы получили ..."}
 _GRANT = re.compile(r"^\s*вы\s+получили\s+(.+?)\s*$", re.IGNORECASE)
 _COLOR = re.compile(r"\{[0-9a-fA-F]{6}\}")
 
-# --- маршрут ----------------------------------------------------------------
+# --- маршруты ---------------------------------------------------------------
 
 # Порядок — как шёл живой игрок. Замер в момент отправки RPC 413.
 ROUTE_POINTS: list[tuple[float, float, float]] = [
@@ -64,8 +64,46 @@ ROUTE_POINTS: list[tuple[float, float, float]] = [
     (2680.9, -2197.0, 17.9),   # древесина
 ]
 
+# Второй маршрут — другой район, двенадцать точек. Снят с записи
+# PCAPdroid_12_дек._11_57_45.pcap (сервер 80.66.82.124, 324 с): из
+# пятнадцати нажатий подбора двенадцать дали выдачу, остальные три были
+# повторами на тех же местах и в маршрут не попали.
+#
+# Строки — позиции в момент подбора и то, что выдал сервер. Предмет
+# хранится в комментарии только для человека: подбор его не использует,
+# сервер сам решает, что лежит под игроком.
+ROUTE_POINTS_2: list[tuple[float, float, float]] = [
+    (-1477.2, 2119.9, 9.6),    # бокситы
+    (-1526.6, 2113.9, 9.6),    # радиодетали
+    (-1576.2, 2105.9, 9.6),    # металлолом
+    (-1523.3, 2138.2, 15.7),   # обрезки резины
+    (-1639.0, 2201.6, 9.7),    # бокситы
+    (-1650.8, 2243.3, 9.7),    # шкура животного
+    (-1606.3, 2212.6, 16.7),   # металлолом
+    (-1581.5, 2220.7, 23.3),   # текстильное волокно
+    (-1575.0, 2201.4, 9.7),    # железная руда
+    (-1488.3, 2205.3, 9.7),    # древесина
+    (-1431.9, 2224.1, 9.8),    # древесина
+    (-1428.5, 2209.8, 16.1),   # древесина
+]
+
+# Режим -> маршрут. Ключ совпадает с ключом задачи в bot.set_task.
+ROUTES: dict[str, list[tuple[float, float, float]]] = {
+    "gather": ROUTE_POINTS,
+    "gather2": ROUTE_POINTS_2,
+}
+
 # Центр площадки: по нему решаем, «мы на месте» или «нас занесло».
 ANCHOR: tuple[float, float, float] = (2711.0, -2302.0, 18.0)
+# Центр второго района. Считан по крайним точкам: x от -1650.8 до
+# -1428.5, y от 2105.9 до 2243.3.
+ANCHOR_2: tuple[float, float, float] = (-1539.7, 2174.6, 12.0)
+
+ANCHORS: dict[str, tuple[float, float, float]] = {
+    "gather": ANCHOR,
+    "gather2": ANCHOR_2,
+}
+
 # Дальше этого от центра считаем, что бот не на площадке.
 ANCHOR_RADIUS = 400.0
 
@@ -128,9 +166,29 @@ def on_ground(pos, *, anchor=ANCHOR, radius=ANCHOR_RADIUS) -> bool:
     return distance2d(pos, anchor) <= float(radius)
 
 
-def route_key(project: str, server: str, nickname: str) -> str:
-    """Ключ записи точек: у каждого аккаунта свой маршрут."""
-    return "|".join(str(piece or "").casefold() for piece in (project, server, nickname))
+def has_position(pos) -> bool:
+    """Мир загружен: позиция есть и она не заглушка.
+
+    До спавна PlayerInfo держит ровно (0, 0, 0), и отличить это от
+    настоящей точки на карте нельзя ничем, кроме самого значения.
+    """
+    if not pos or len(pos) < 3:
+        return False
+    try:
+        return any(abs(float(v)) > 0.01 for v in pos[:3])
+    except (TypeError, ValueError):
+        return False
+
+
+def route_key(project: str, server: str, nickname: str, route: str = "gather") -> str:
+    """Ключ записи точек: у каждого аккаунта и маршрута свой.
+
+    Режим в ключе обязателен: один и тот же аккаунт может стоять и на
+    первом маршруте, и на втором, и точки одного не должны затирать
+    точки другого.
+    """
+    parts = (project, server, nickname, route)
+    return "|".join(str(piece or "").casefold() for piece in parts)
 
 
 def route_path() -> str:
@@ -181,8 +239,19 @@ def save_points(key: str, points) -> None:
         pass
 
 
+# Человеческие названия режимов. Совпадают с TASK_NAMES в app.js.
+TASK_TITLES = {
+    "gather": "Сбор по точкам",
+    "gather2": "Сбор по точкам #2",
+}
+
+
 class GatherRouteTask(BaseTask):
-    """Круг по трём точкам: перелёт -> подбор -> выдача -> 20 с -> следующая."""
+    """Круг по точкам: перелёт -> подбор -> выдача -> 20 с -> следующая.
+
+    Два маршрута, оба сняты с живой игры. Режим задаётся при создании:
+    `gather` — три точки, `gather2` — двенадцать в другом районе.
+    """
 
     # Тайминги переопределяемы: в тестах ждать двадцать секунд нечего.
     STAND = STAND_SECONDS
@@ -194,12 +263,14 @@ class GatherRouteTask(BaseTask):
     SETTLE = SPAWN_SETTLE
     SPAWN_LIMIT = SPAWN_TIMEOUT
 
-    def __init__(self, bot_instance):
+    def __init__(self, bot_instance, route: str = "gather"):
         super().__init__(bot_instance)
-        self.name = "Сбор по точкам"
+        self.route = route if route in ROUTES else "gather"
+        self.name = TASK_TITLES[self.route]
         self._lock = threading.RLock()
         self._stop_event = threading.Event()
-        self._points = [tuple(p) for p in ROUTE_POINTS]
+        default_points = ROUTES[self.route]
+        self._points = [tuple(p) for p in default_points]
         self._index = 0
         self._phase = S_WAIT
         self._items: dict[str, int] = {}
@@ -215,11 +286,12 @@ class GatherRouteTask(BaseTask):
         project_obj = getattr(manager, "project", None)
         project = getattr(project_obj, "key", "") or ""
         self._key = route_key(project, getattr(bot_instance, "server_name", ""),
-                              getattr(bot_instance, "nickname", ""))
+                              getattr(bot_instance, "nickname", ""), self.route)
+        self._anchor = ANCHORS.get(self.route, ANCHOR)
         try:
-            self._points = load_points(self._key)
+            self._points = load_points(self._key, default_points)
         except Exception:
-            self._points = [tuple(p) for p in ROUTE_POINTS]
+            self._points = [tuple(p) for p in default_points]
 
     # --- служебное ----------------------------------------------------
 
@@ -261,7 +333,7 @@ class GatherRouteTask(BaseTask):
         if not self._active():
             return False
         self._set_phase(S_TRAVEL)
-        self._say(f"лечу на точку #{self._index + 1} "
+        self._say(f"лечу на точку #{self._index + 1}/{len(self._points)} "
                   f"({point[0]:.1f}, {point[1]:.1f})")
         try:
             from logic.lvl_engine import travel_to_point
@@ -343,6 +415,7 @@ class GatherRouteTask(BaseTask):
             items = dict(self._items)
             next_in = max(0.0, self._next_at - time.monotonic()) if self._next_at else 0.0
             return {
+                "route": self.route,
                 "phase": self._phase,
                 "point": self._index + 1,
                 "points": len(self._points),
@@ -393,15 +466,23 @@ class GatherRouteTask(BaseTask):
     # --- цикл ---------------------------------------------------------
 
     def _wait_world(self) -> bool:
-        """Дождаться подтверждения мира: без него перелёт уйдёт в пустоту."""
+        """Дождаться, что мир загружен.
+
+        Признак — не «бот уже на площадке», а «позиция перестала быть
+        заглушкой». Ждать площадку нельзя: аккаунт входит на вокзал,
+        который может быть в километре от района сбора, и такая проверка
+        съедала бы весь таймаут на каждом запуске. До площадки доводит
+        обычный перелёт.
+        """
         self._set_phase(S_WAIT)
         deadline = time.monotonic() + float(self.SPAWN_LIMIT)
         while time.monotonic() < deadline:
             if self._stop_event.is_set():
                 return False
             pos = self._pos()
-            if on_ground(pos):
-                self._say(f"мир подтверждён ({pos[0]:.0f}, {pos[1]:.0f})")
+            if has_position(pos):
+                where = "на площадке" if on_ground(pos, anchor=self._anchor) else "не на площадке"
+                self._say(f"мир загружен ({pos[0]:.0f}, {pos[1]:.0f}) — {where}")
                 if self._wait(self.SETTLE):
                     return False
                 return True
@@ -487,7 +568,7 @@ class GatherRouteTask(BaseTask):
         self.thread = threading.Thread(target=self._run_loop, daemon=True)
         self.thread.start()
         self.bot.add_log(f"[TASK] Задача '{self.name}' запущена")
-        self._say(f"маршрут: {len(self._points)} точек, "
+        self._say(f"маршрут «{self.name}»: {len(self._points)} точек, "
                   f"стоянка {self.STAND:.0f} с")
 
     def stop(self):

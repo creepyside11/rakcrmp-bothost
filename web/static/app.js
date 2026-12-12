@@ -5,7 +5,8 @@ const VIEW_NAMES = { accounts: 'Аккаунты', proxy: 'Прокси', create
 const TASK_NAMES = {
   lvl: 'Прокачка', quest: 'Квесты', mine: 'Шахта', factory: 'Завод',
   bus: 'Автобус', farm: 'Ферма', level_check: 'Проверка уровня',
-  ad: 'Реклама', gather: 'Сбор по точкам', stop: 'Без задачи',
+  ad: 'Реклама', gather: 'Сбор по точкам', gather2: 'Сбор по точкам #2',
+  stop: 'Без задачи',
 };
 // Режимы, с которых аккаунт нельзя переключить. Должно совпадать с
 // LOCKED_TASKS в logic/settings.py: панель только не даёт нажать, отказ
@@ -684,9 +685,12 @@ function renderBots() {
       const total = Number(gather.total || 0);
       const where = gather.points ? `точка ${esc(gather.point)}/${esc(gather.points)}` : '';
       const phase = gather.phase ? esc(gather.phase) : '';
+      // Номер маршрута подписан прямо в строке: у сборщиков он разный,
+      // и по карточке должно быть видно, какой именно бегает.
+      const routeTag = gather.route === 'gather2' ? ' #2' : '';
       const tail = [where, phase].filter(Boolean).join(' · ');
       const body = parts.length ? parts.join(' · ') : 'пока ничего';
-      gatherLine = `<div class="bot-gather" title="Собрано за прогон">📦 ${body}${total ? ` · всего ${total}` : ''}${tail ? ` · ${tail}` : ''}</div>`;
+      gatherLine = `<div class="bot-gather" title="Собрано за прогон">📦${routeTag} ${body}${total ? ` · всего ${total}` : ''}${tail ? ` · ${tail}` : ''}</div>`;
     }
     const title = `<span class="bot-name">${esc(nick)}</span>
       <span class="bot-srv">${esc(bot.server || 'Сервер не задан')} <span class="bot-id">· #${esc(id)}</span></span>`;
