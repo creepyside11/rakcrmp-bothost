@@ -210,5 +210,74 @@ class SettingsCommandTests(unittest.TestCase):
             self.bridge._cmd_settings({"captcha_ai_base_url": "http://plain-http.example"})
 
 
+class IceBridgeSettingsTests(unittest.TestCase):
+    """Задержки «Ледяных мостов»: хранение, границы и геометрия в панели."""
+
+    def setUp(self):
+        self._tmp = tempfile.NamedTemporaryFile(suffix=".json", delete=False)
+        self._tmp.close()
+        self.path = self._tmp.name
+        self.s = Settings(self.path)
+
+    def tearDown(self):
+        try:
+            os.unlink(self.path)
+        except OSError:
+            pass
+
+    def test_defaults_give_fifteen_and_thirty_five_seconds(self):
+        from logic import icebridge
+
+        checkpoint, finish = icebridge.legs()
+        self.assertAlmostEqual(self.s.ice_delay_checkpoint + checkpoint["travel"],
+                               icebridge.CHECKPOINT_AT, delta=1.0)
+        self.assertAlmostEqual(self.s.ice_delay_checkpoint + checkpoint["travel"]
+                               + self.s.ice_delay_finish + finish["travel"],
+                               icebridge.FINISH_AT, delta=1.5)
+
+    def test_delays_survive_reload(self):
+        self.s.ice_delay_checkpoint = 7.5
+        self.s.ice_delay_finish = 2.0
+        again = Settings(self.path)
+        self.assertEqual(again.ice_delay_checkpoint, 7.5)
+        self.assertEqual(again.ice_delay_finish, 2.0)
+
+    def test_garbage_falls_back_to_the_default(self):
+        with open(self.path, "w", encoding="utf-8") as f:
+            json.dump({"ice_delay_checkpoint": "чепуха",
+                       "ice_delay_finish": None}, f)
+        again = Settings(self.path)
+        self.assertEqual(again.ice_delay_checkpoint, 5.0)
+        self.assertEqual(again.ice_delay_finish, 10.0)
+
+    def test_negative_and_huge_delays_are_clamped(self):
+        self.s.ice_delay_checkpoint = -30
+        self.s.ice_delay_finish = 99999
+        self.assertEqual(self.s.ice_delay_checkpoint, 0.0)
+        self.assertEqual(self.s.ice_delay_finish, 600.0)
+
+    def test_public_view_carries_distance_and_travel_time(self):
+        # Панель показывает расстояние и время перемещения рядом с полями.
+        legs = self.s.ice_public()["legs"]
+        self.assertEqual([leg["key"] for leg in legs], ["checkpoint", "finish"])
+        for leg in legs:
+            self.assertGreater(leg["distance"], 0)
+            self.assertAlmostEqual(leg["travel"], leg["distance"] / 6.4, delta=0.05)
+
+    def test_command_saves_and_returns_the_delays(self):
+        from logic.web_bridge import WebBridge
+
+        bridge = WebBridge.__new__(WebBridge)
+        bridge.manager = type("M", (), {"settings": self.s})()
+        bridge.log = lambda _m: None
+
+        result = bridge._cmd_settings({"ice_delay_checkpoint": 3,
+                                       "ice_delay_finish": 6})
+        self.assertEqual(self.s.ice_delay_checkpoint, 3.0)
+        self.assertEqual(self.s.ice_delay_finish, 6.0)
+        self.assertEqual(result["ice"]["delay_checkpoint"], 3.0)
+        self.assertEqual(result["ice"]["delay_finish"], 6.0)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

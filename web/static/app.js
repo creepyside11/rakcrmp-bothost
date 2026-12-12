@@ -1519,8 +1519,70 @@ async function loadSettings() {
     if (result.default_task && document.activeElement !== $('#s-task')) $('#s-task').value = result.default_task;
     renderCaptchaSettings(result.captcha_ai || {});
     renderAdSettings(result.ad || {});
+    renderIceSettings(result.ice || {});
   } catch (error) {
     fail(error);
+  }
+}
+
+// Ледяные мосты: две задержки перед телепортом. Рядом считается, что из
+// них выходит: расстояние по координатам и время самого перемещения, чтобы
+// задержку выбирали по арифметике, а не наугад.
+// Последняя геометрия от бота: нужна, чтобы пересчитывать план прямо во
+// время ввода задержки, не дёргая сервер на каждое нажатие клавиши.
+let iceCache = {};
+
+function renderIceSettings(ice) {
+  if (ice && ice.legs && ice.legs.length) iceCache = ice;
+  const legs = iceCache.legs || [];
+  const checkpoint = legs.find(leg => leg.key === 'checkpoint');
+  const finish = legs.find(leg => leg.key === 'finish');
+
+  const fieldCheckpoint = $('#ice-delay-checkpoint');
+  const fieldFinish = $('#ice-delay-finish');
+  if (!fieldCheckpoint || !fieldFinish) return;
+  if (document.activeElement !== fieldCheckpoint && ice.delay_checkpoint != null) {
+    fieldCheckpoint.value = String(ice.delay_checkpoint);
+  }
+  if (document.activeElement !== fieldFinish && ice.delay_finish != null) {
+    fieldFinish.value = String(ice.delay_finish);
+  }
+
+  const geometry = $('#ice-geometry');
+  if (geometry) {
+    geometry.textContent = checkpoint && finish
+      ? `До чекпоинта ${checkpoint.distance} м — перемещение ${checkpoint.travel} с. От чекпоинта до финиша ${finish.distance} м — ${finish.travel} с.`
+      : 'Расстояния недоступны: задача не загрузилась.';
+  }
+
+  const plan = $('#ice-plan');
+  if (!plan) return;
+  if (!checkpoint || !finish) {
+    plan.textContent = '—';
+    return;
+  }
+  const left = Math.max(0, Number(fieldCheckpoint.value) || 0);
+  const right = Math.max(0, Number(fieldFinish.value) || 0);
+  const onCheckpoint = left + Number(checkpoint.travel);
+  const onFinish = onCheckpoint + right + Number(finish.travel);
+  plan.textContent = `Приедет на чекпоинт примерно через ${onCheckpoint.toFixed(1)} с от начала забега, на финиш — через ${onFinish.toFixed(1)} с.`;
+}
+
+async function onIceSettings(event) {
+  event.preventDefault();
+  const button = $('button[type=submit]', event.currentTarget);
+  button.disabled = true;
+  try {
+    const response = await api('settings', {
+      ice_delay_checkpoint: Number($('#ice-delay-checkpoint').value) || 0,
+      ice_delay_finish: Number($('#ice-delay-finish').value) || 0,
+    });
+    renderIceSettings((response.result || {}).ice || {});
+    good('Мосты сохранены');
+  } catch (error) {
+    fail(error);
+  } finally {
+    button.disabled = false;
   }
 }
 
@@ -1645,6 +1707,11 @@ function showView(name) {
 function wire() {
   $('#ad-form').onsubmit = onAdSettings;
   $('#ad-messages').oninput = renderAdCount;
+  $('#ice-form').onsubmit = onIceSettings;
+  // План пересчитывается прямо во время ввода: человек видит, во сколько
+  // выльется задержка, ещё до сохранения.
+  $('#ice-delay-checkpoint').oninput = () => renderIceSettings({});
+  $('#ice-delay-finish').oninput = () => renderIceSettings({});
   $('#c-task').onchange = () => {
     const hint = $('#create-hint');
     if (!hint) return;

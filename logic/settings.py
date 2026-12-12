@@ -56,6 +56,13 @@ AD_INTERVAL = 20.0
 AD_MESSAGE_LIMIT = 128
 AD_MESSAGES_MAX = 40
 
+# «Ледяные мосты»: сколько секунд ждать перед перемещением на чекпоинт и
+# сколько — после чекпоинта, перед перемещением на финиш. Мост проходится
+# телепортом, поэтому время задаётся задержкой, а не сроком «успеть к
+# секунде». Значения дают привычные 15 и 35 секунд от начала забега.
+ICE_DELAY_CHECKPOINT = 5.0
+ICE_DELAY_FINISH = 10.0
+
 # Пароль по умолчанию. Он же подставляется в мастер массовой регистрации,
 # если человек не ввёл свой.
 DEFAULT_PASSWORD = "55337q"
@@ -119,6 +126,10 @@ class Settings:
             "ad_messages": [],
             "ad_delay": AD_DELAY,
             "ad_interval": AD_INTERVAL,
+            # Задержки «Ледяных мостов»: пауза до чекпоинта и пауза
+            # после него.
+            "ice_delay_checkpoint": ICE_DELAY_CHECKPOINT,
+            "ice_delay_finish": ICE_DELAY_FINISH,
         }
         self.load()
 
@@ -141,7 +152,8 @@ class Settings:
                         "captcha_ai_media", "captcha_ai_base_url",
                         "captcha_ai_api_key", "captcha_ai_model",
                         "captcha_manual", "ad_messages", "ad_delay",
-                        "ad_interval"):
+                        "ad_interval", "ice_delay_checkpoint",
+                        "ice_delay_finish"):
                 if key in data:
                     self._data[key] = data[key]
 
@@ -375,6 +387,57 @@ class Settings:
             "message_limit": AD_MESSAGE_LIMIT,
             "messages_max": AD_MESSAGES_MAX,
         }
+
+    # --- ледяные мосты ------------------------------------------------
+
+    @property
+    def ice_delay_checkpoint(self) -> float:
+        """Пауза от начала забега до перемещения на чекпоинт."""
+        with self._lock:
+            raw = self._data.get("ice_delay_checkpoint", ICE_DELAY_CHECKPOINT)
+        return self._clamp_seconds(raw, ICE_DELAY_CHECKPOINT, 0.0, 600.0)
+
+    @ice_delay_checkpoint.setter
+    def ice_delay_checkpoint(self, value) -> None:
+        with self._lock:
+            self._data["ice_delay_checkpoint"] = self._clamp_seconds(
+                value, ICE_DELAY_CHECKPOINT, 0.0, 600.0)
+        self.save()
+
+    @property
+    def ice_delay_finish(self) -> float:
+        """Пауза от прихода на чекпоинт до перемещения на финиш."""
+        with self._lock:
+            raw = self._data.get("ice_delay_finish", ICE_DELAY_FINISH)
+        return self._clamp_seconds(raw, ICE_DELAY_FINISH, 0.0, 600.0)
+
+    @ice_delay_finish.setter
+    def ice_delay_finish(self, value) -> None:
+        with self._lock:
+            self._data["ice_delay_finish"] = self._clamp_seconds(
+                value, ICE_DELAY_FINISH, 0.0, 600.0)
+        self.save()
+
+    def ice_public(self) -> dict:
+        """Задержки мостов и геометрия ног для панели.
+
+        Расстояния и время перемещения считаются в задаче по координатам:
+        второй копии этих чисел здесь нет, иначе панель и бот разъедутся
+        при первой же правке координат.
+        """
+        payload = {
+            "delay_checkpoint": self.ice_delay_checkpoint,
+            "delay_finish": self.ice_delay_finish,
+            "legs": [],
+        }
+        try:
+            from logic.icebridge import LEG_SPEED, legs
+
+            payload["legs"] = legs()
+            payload["speed"] = LEG_SPEED
+        except Exception:
+            payload["legs"] = []
+        return payload
 
     def captcha_ai_public(self) -> dict:
         """Настройки капчи для интерфейсов. Ключ наружу не отдаётся."""

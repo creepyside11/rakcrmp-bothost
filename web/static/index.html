@@ -277,6 +277,15 @@
             <p class="hint">Из пула каждый раз берётся одно случайное сообщение, подряд одно и то же не повторяется. Настройка общая для всех аккаунтов с задачей «Реклама»; сами аккаунты — в общем списке, режим у них закреплён.</p>
             <button class="btn btn-solid" type="submit">Сохранить рекламу</button>
           </form>
+          <form class="card form" id="ice-form">
+            <h2>Ледяные мосты</h2>
+            <p class="hint" id="ice-geometry">Считаю расстояния…</p>
+            <label class="fld"><span>Задержка до чекпоинта, сек</span><input id="ice-delay-checkpoint" type="number" min="0" max="600" step="0.5" value="5" inputmode="decimal"></label>
+            <label class="fld"><span>Задержка после чекпоинта, сек</span><input id="ice-delay-finish" type="number" min="0" max="600" step="0.5" value="10" inputmode="decimal"></label>
+            <p class="hint" id="ice-plan">—</p>
+            <p class="hint">Задержка — это не «успеть к секунде», а «столько подождать и начать перемещение». Время самого перемещения считается по расстоянию: скорость бега постоянная, поэтому оно выше и не меняется. Настройка общая для всех аккаунтов с задачей «Ледяные мосты» и подхватывается перед каждым забегом, перезапускать не нужно.</p>
+            <button class="btn btn-solid" type="submit">Сохранить мосты</button>
+          </form>
           <form class="card form" id="captcha-form">
             <h2>Капча ИИ · медиа</h2>
             <label class="fld"><span>Base URL</span><input id="ai-url" type="url" inputmode="url" placeholder="https://api.openai.com/v1" autocomplete="off" spellcheck="false"></label>

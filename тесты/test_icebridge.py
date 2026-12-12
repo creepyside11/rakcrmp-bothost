@@ -113,18 +113,23 @@ class PacketShapes(unittest.TestCase):
         """
         distance = math.dist(START, icebridge.CHECKPOINT)
         walk = distance / icebridge.LEG_SPEED
-        start_at = icebridge.CHECKPOINT_AT - walk
         self.assertAlmostEqual(distance, 64.4, delta=1.0)
-        self.assertAlmostEqual(start_at, 5.0, delta=1.0)
+        # Задержка по умолчанию плюс перемещение = привычные пятнадцать.
+        self.assertAlmostEqual(icebridge.DELAY_CHECKPOINT + walk,
+                               icebridge.CHECKPOINT_AT, delta=1.0)
 
     def test_second_leg_fits_before_the_finish(self):
         # Пока идёт первая нога, сервер уже не двигает бота; вторая нога
         # должна успеть до финиша без разгона выше обычного бега.
         distance = math.dist(icebridge.CHECKPOINT, icebridge.FINISH)
         walk = distance / icebridge.LEG_SPEED
-        start_at = icebridge.FINISH_AT - walk
-        self.assertGreater(start_at, icebridge.CHECKPOINT_AT)
         self.assertAlmostEqual(walk, 10.2, delta=1.5)
+        # Чекпоинт, задержка после него и вторая нога укладываются в
+        # тридцать пять секунд.
+        total = (icebridge.DELAY_CHECKPOINT
+                 + math.dist(START, icebridge.CHECKPOINT) / icebridge.LEG_SPEED
+                 + icebridge.DELAY_FINISH + walk)
+        self.assertAlmostEqual(total, icebridge.FINISH_AT, delta=1.5)
 
 
 class ServerReplies(unittest.TestCase):
@@ -212,8 +217,12 @@ class CycleOrder(unittest.TestCase):
 
         walked = []
 
-        def walk_to(target, deadline):
-            walked.append((target, deadline))
+        def walk_to(target, start_at, name="точки"):
+            walked.append((target, start_at))
+            # Настоящая нога сначала ждёт срока, и часы до него доходят.
+            # Без этого замер «сколько прошло после чекпоинта» сравнивал
+            # бы два числа, снятых в один и тот же миг.
+            task._now[0] = max(task._now[0], start_at)
             bot.position = tuple(float(v) for v in target)
             if target == icebridge.FINISH:
                 task._consume(
@@ -253,9 +262,38 @@ class CycleOrder(unittest.TestCase):
         walked = self._run(task, bot)
 
         self.assertEqual([step[0] for step in walked], [icebridge.CHECKPOINT, icebridge.FINISH])
-        checkpoint_deadline, finish_deadline = walked[0][1], walked[1][1]
-        self.assertAlmostEqual(finish_deadline - checkpoint_deadline,
-                               icebridge.FINISH_AT - icebridge.CHECKPOINT_AT, places=6)
+
+    def test_the_checkpoint_waits_for_the_delay_from_the_settings(self):
+        # Старт первой ноги — это задержка из настроек от начала забега,
+        # а не срок минус время перемещения.
+        task, bot = make_task()
+        moment = {}
+
+        def delays():
+            # _delays зовётся первым делом в _run_course, до любого
+            # ожидания: это и есть начало забега.
+            moment["start"] = task._now[0]
+            return 12.5, 3.0
+
+        task._delays = delays
+        walked = self._run(task, bot)
+
+        self.assertAlmostEqual(walked[0][1] - moment["start"], 12.5, places=3)
+
+    def test_the_finish_waits_for_the_delay_after_the_checkpoint(self):
+        task, bot = make_task()
+        task._delays = lambda: (5.0, 7.0)
+        walked = self._run(task, bot)
+
+        # Вторая нога стартует через задержку после прихода на чекпоинт.
+        self.assertAlmostEqual(walked[1][1] - walked[0][1], 7.0, places=3)
+
+    def test_zero_delays_go_straight_away(self):
+        task, bot = make_task()
+        task._delays = lambda: (0.0, 0.0)
+        walked = self._run(task, bot)
+
+        self.assertEqual(len(walked), 2)
 
     def test_a_win_is_counted(self):
         task, bot = make_task()
@@ -266,7 +304,7 @@ class CycleOrder(unittest.TestCase):
 
     def test_the_arena_is_left_even_when_the_course_fails(self):
         task, bot = make_task()
-        task._walk_to = lambda target, deadline: False
+        task._walk_to = lambda target, start_at, name="точки": False
         task._consume = lambda interface_id, data: None
 
         def send_json(interface_id, data, **kwargs):

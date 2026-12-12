@@ -22,17 +22,24 @@
     >> iid 128 {"c":1}          закрыть окно награды
     >> rpc 357 00               выйти с арены
 
-Тайминги заданы заказчиком: пять секунд постоять после старта, на
-чекпоинте быть через пятнадцать секунд, на финише через тридцать пять.
 Тридцать секунд — предел, за который награду не дают, поэтому финиш
-тридцать пять. Между забегами кулдаун минута пятнадцать: если нажать
-раньше, сервер отвечает «Игра Вам недоступна. Осталось: 0:18» и играть не
-даёт.
+укладывается в тридцать пять. Между забегами кулдаун минута пятнадцать:
+если нажать раньше, сервер отвечает «Игра Вам недоступна. Осталось: 0:18»
+и играть не даёт.
 
-Скорость шага 6.4 м/с — обычный бег в SA-MP. Из неё старт первой ноги
-выходит сам: до чекпоинта 64 метра, 64 / 6.4 = 10 секунд, значит идти в
-пять. Пятисекундная пауза из требований и арифметика совпадают, поэтому
-скорость не подгоняется под тайминги, а тайминги под скорость.
+Время задаётся двумя задержками из настроек: сколько ждать от начала
+забега до перемещения на чекпоинт и сколько — от прихода на чекпоинт до
+перемещения на финиш. По умолчанию пять и десять секунд.
+
+Задержка выбрана вместо срока «успеть к пятнадцатой секунде» намеренно.
+Обратная задача требует знать расстояние, а оно меняется: бота
+спавнит не ровно на старте моста, и старт уезжал вместе с позицией.
+Снаружи это выглядело так, будто тайминги плавают сами по себе.
+
+Скорость шага 6.4 м/с — обычный бег в SA-MP, она постоянная. Отсюда
+время перемещения: до чекпоинта 64.4 м — 10.1 с, от чекпоинта до финиша
+65.1 м — 10.2 с. Панель считает это из координат и показывает рядом с
+полями задержки, чтобы не подбирать числа наугад.
 """
 
 from __future__ import annotations
@@ -106,12 +113,57 @@ GAME_LEAVE = b"\x00"
 CHECKPOINT = (-1159.5, 11.90, 1224.5)
 FINISH = (-1159.4, -53.20, 1224.2)
 
+# Старт моста: первая позиция на нём в записи. Отсюда считается первая
+# нога, когда панель показывает расстояние до чекпоинта.
+BRIDGE_START = (-1159.5, 76.28, 1224.5)
+
 # Выше этой высоты бот на арене: мост висит на 1224, мир живёт на 13.
 ARENA_Z = 1200.0
 
 LEG_SPEED = 6.4
+
+# Задержки телепорта, в секундах.
+#
+# Раньше время было зашито как «быть на чекпоинте к пятнадцатой секунде»,
+# и момент старта считался назад от срока через расстояние и скорость.
+# Обратная задача неудобна: поменялось расстояние — поменялся старт, а
+# человек этого не видит. Теперь время задаётся прямо: сколько секунд
+# подождать, а потом начинать перемещение.
+#
+# Значения по умолчанию дают те же пятнадцать и тридцать пять секунд:
+# 5 + 64.4/6.4 = 15.1 до чекпоинта, дальше 10 + 65.1/6.4 = 20.2 до финиша.
+DELAY_CHECKPOINT = 5.0
+DELAY_FINISH = 10.0
+
+# Сколько времени занимает перемещение и сколько метров до точки. Считается
+# из координат, а не вписано числом: если точка переедет, ответ поедет за
+# ней, и панель не начнёт врать.
 CHECKPOINT_AT = 15.0
 FINISH_AT = 35.0
+
+
+def legs() -> list:
+    """Две ноги моста: расстояние и время перемещения.
+
+    Панель показывает это рядом с полями задержки, чтобы задержку
+    выбирали по арифметике, а не наугад.
+    """
+    distance_checkpoint = math.dist(BRIDGE_START, CHECKPOINT)
+    distance_finish = math.dist(CHECKPOINT, FINISH)
+    return [
+        {
+            "key": "checkpoint",
+            "name": "чекпоинт",
+            "distance": round(distance_checkpoint, 1),
+            "travel": round(distance_checkpoint / LEG_SPEED, 1),
+        },
+        {
+            "key": "finish",
+            "name": "финиш",
+            "distance": round(distance_finish, 1),
+            "travel": round(distance_finish / LEG_SPEED, 1),
+        },
+    ]
 
 # Кулдаун между забегами. В записи между выходом и удачным нажатием прошло
 # 42 секунды, а сообщение показывало остаток 18 — сервер считает от конца
@@ -175,6 +227,8 @@ class IceBridgeTask(BaseTask):
     TABLET_ATTEMPTS = TABLET_ATTEMPTS
     SECTION_ATTEMPTS = SECTION_ATTEMPTS
     SECTION_GAP = SECTION_GAP
+    DELAY_CHECKPOINT = DELAY_CHECKPOINT
+    DELAY_FINISH = DELAY_FINISH
     COOLDOWN = COOLDOWN
     RETRY_PAUSE = RETRY_PAUSE
     LEVEL_PAUSE = LEVEL_PAUSE
@@ -416,17 +470,31 @@ class IceBridgeTask(BaseTask):
         self._log("спавна не дождался за три минуты")
         return False
 
+    def _delays(self):
+        """Задержки из настроек. Настроек нет — значения по умолчанию.
+
+        Настройки читаются каждый забег, а не один раз при запуске: их
+        меняют в панели, пока задача крутится, и перезапускать аккаунт
+        ради двух чисел — лишняя работа.
+        """
+        try:
+            from logic.settings import get_settings
+
+            settings = get_settings()
+            return float(settings.ice_delay_checkpoint), float(settings.ice_delay_finish)
+        except Exception:
+            return self.DELAY_CHECKPOINT, self.DELAY_FINISH
+
     def _on_arena(self) -> bool:
         position = self._position()
         return bool(position) and position[2] > ARENA_Z
 
-    def _walk_to(self, target, deadline: float) -> bool:
-        """Дойти до точки ровно к сроку.
+    def _walk_to(self, target, start_at: float, name: str = "точки") -> bool:
+        """Дождаться срока и переместиться в точку.
 
-        Скорость постоянная, поэтому момент старта считается назад от
-        срока: distance / скорость. Если срок уже близко, идём сразу и
-        приходим позже — лучше опоздать, чем бежать вдвое быстрее
-        обычного бега и получить откат.
+        Срок — это когда начинать движение, а не когда быть на месте:
+        время задаётся задержкой из настроек. Если срок уже прошёл, идём
+        сразу — лучше опоздать, чем бежать быстрее обычного бега.
         """
         from logic.delta_teleport import DeltaTeleport, step_for_speed
 
@@ -435,10 +503,12 @@ class IceBridgeTask(BaseTask):
             self._log("нет позиции, идти некуда")
             return False
 
-        distance = math.dist(position, tuple(float(v) for v in target))
-        start_at = deadline - distance / LEG_SPEED
+        target = tuple(float(v) for v in target)
+        distance = math.dist(position, target)
+        travel = distance / LEG_SPEED
         self._log(
-            f"до точки {distance:.0f} м, стартую через {max(0.0, start_at - self._clock()):.0f} с"
+            f"до {name} {distance:.0f} м, перемещение {travel:.1f} с, "
+            f"жду {max(0.0, start_at - self._clock()):.1f} с"
         )
         if not self._wait_until(start_at):
             return False
@@ -464,7 +534,7 @@ class IceBridgeTask(BaseTask):
         if was_enabled:
             session.sync.stop()
         try:
-            result = engine.run(tuple(float(v) for v in target))
+            result = engine.run(target)
         except Exception as exc:
             self._log(f"переход упал: {type(exc).__name__}: {exc}")
             return False
@@ -576,15 +646,24 @@ class IceBridgeTask(BaseTask):
         return self._await(self._on_arena, self.ARENA_TIMEOUT, "телепорт на арену")
 
     def _run_course(self) -> bool:
-        """Чекпоинт к пятнадцатой секунде, финиш к тридцать пятой."""
+        """Задержка, чекпоинт, задержка, финиш.
+
+        Обе задержки берутся из настроек: сколько секунд ждать от начала
+        забега до перемещения на чекпоинт и сколько — от прихода на
+        чекпоинт до перемещения на финиш.
+        """
         started = self._clock()
-        self._log("забег начался")
-        if not self._walk_to(CHECKPOINT, started + CHECKPOINT_AT):
+        delay_checkpoint, delay_finish = self._delays()
+        self._log(
+            f"забег начался · задержка до чекпоинта {delay_checkpoint:.1f} с, "
+            f"после чекпоинта {delay_finish:.1f} с"
+        )
+        if not self._walk_to(CHECKPOINT, started + delay_checkpoint, "чекпоинта"):
             return False
-        self._log(f"чекпоинт на {self._clock() - started:.0f} с")
-        if not self._walk_to(FINISH, started + FINISH_AT):
+        self._log(f"чекпоинт на {self._clock() - started:.1f} с")
+        if not self._walk_to(FINISH, self._clock() + delay_finish, "финиша"):
             return False
-        self._log(f"финиш на {self._clock() - started:.0f} с")
+        self._log(f"финиш на {self._clock() - started:.1f} с")
         return True
 
     def _take_reward(self) -> bool:

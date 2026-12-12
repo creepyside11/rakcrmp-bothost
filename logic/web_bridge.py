@@ -809,10 +809,18 @@ class WebBridge:
                 settings.ad_delay = args["ad_delay"]
             if "ad_interval" in args:
                 settings.ad_interval = args["ad_interval"]
+            # «Ледяные мосты»: задержка до чекпоинта и после него. Обе
+            # читаются задачей перед каждым забегом, поэтому перезапускать
+            # аккаунт после правки не нужно.
+            if "ice_delay_checkpoint" in args:
+                settings.ice_delay_checkpoint = args["ice_delay_checkpoint"]
+            if "ice_delay_finish" in args:
+                settings.ice_delay_finish = args["ice_delay_finish"]
         return {"base_password": settings.password_or(),
                 "default_task": settings.default_task,
                 "captcha_ai": settings.captcha_ai_public(),
-                "ad": settings.ad_public()}
+                "ad": settings.ad_public(),
+                "ice": settings.ice_public()}
 
     # --- снимки -------------------------------------------------------
 
