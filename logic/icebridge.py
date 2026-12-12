@@ -18,9 +18,17 @@
 
 Конец забега:
 
+    >> rpc 314 f501             отчёт: стою на чекпоинте, каждые 0.5 с
+    >> rpc 436 01080000         отчёт: я на финише, каждые 0.31 с
     << iid 128 {... "Поздравляем! Ты занял 1 место!" ...}
     >> iid 128 {"c":1}          закрыть окно награды
     >> rpc 357 00               выйти с арены
+
+Этапы закрываются не одной позицией, а отчётами. Клиент стоит на
+чекпоинте и раз в полсекунды шлёт rpc 314 f501; встал на финиш — и так
+же шлёт rpc 436 01080000 каждые 0.31 с, пока сервер не пришлёт итог.
+Пропустить их нельзя: позиция на месте, а забег для сервера идёт, и
+награды нет. Ровно на этом задача и встала вживую.
 
 Тридцать секунд — предел, за который награду не дают, поэтому финиш
 укладывается в тридцать пять. Между забегами кулдаун минута пятнадцать:
@@ -102,6 +110,24 @@ REWARD_CLOSE = {"c": 1}
 # именно так: c=13, t=1, s=-1, b=0. Незакрытое окно висит поверх меню и
 # перекрывает нажатия — в том числе окно лимита подарков.
 NOTICE_CLOSE = {"c": 13, "t": 1, "s": -1, "b": 0}
+
+# Отчёты о прогрессе. Клиент не просто стоит на точке: пока идёт этап,
+# он раз в полсекунды сообщает серверу, что он на этапе. Без отчёта
+# позиция на месте, а забег не закрывается — бот стоит на финише, игра
+# идёт, награды нет.
+#
+# Оба окна видны в записи посимвольно:
+#   123.64 приход на чекпоинт -> 314 f501 каждые 0.51 с, 30 штук
+#   138.49 прыжок на финиш    -> отчёты 314 прекращаются
+#   138.84 приход на финиш    -> 436 01080000 каждые 0.31 с, 29 штук
+#   145.11 награда приходит через 6.3 с после начала отчётов
+CHECKPOINT_RPC = 314
+CHECKPOINT_RPC_BODY = b"\xf5\x01"
+CHECKPOINT_RPC_INTERVAL = 0.51
+
+FINISH_RPC = 436
+FINISH_RPC_BODY = b"\x01\x08\x00\x00"
+FINISH_RPC_INTERVAL = 0.31
 
 # Вход на арену и выход с неё. Тело — один байт.
 GAME_RPC = 357
@@ -229,6 +255,8 @@ class IceBridgeTask(BaseTask):
     SECTION_GAP = SECTION_GAP
     DELAY_CHECKPOINT = DELAY_CHECKPOINT
     DELAY_FINISH = DELAY_FINISH
+    CHECKPOINT_RPC_INTERVAL = CHECKPOINT_RPC_INTERVAL
+    FINISH_RPC_INTERVAL = FINISH_RPC_INTERVAL
     COOLDOWN = COOLDOWN
     RETRY_PAUSE = RETRY_PAUSE
     LEVEL_PAUSE = LEVEL_PAUSE
@@ -645,8 +673,62 @@ class IceBridgeTask(BaseTask):
             return False
         return self._await(self._on_arena, self.ARENA_TIMEOUT, "телепорт на арену")
 
+    def _report(self, rpc_id: int, body: bytes, name: str) -> bool:
+        if not self.session.send_rpc_raw(rpc_id, body, name):
+            self._log(f"отчёт rpc {rpc_id} не ушёл")
+            return False
+        return True
+
+    def _checkpoint_hold(self, seconds: float) -> bool:
+        """Простоять на чекпоинте, отчитываясь серверу.
+
+        Клиент в это время шлёт rpc 314 f501 каждые полсекунды. Отчёт
+        уходит сразу при приходе и дальше в такт: в записи первый 314
+        стоит на той же миллисекунде, что и прыжок на чекпоинт.
+
+        Даже при нулевой задержке отчёт отправляется один раз — без него
+        сервер не видит, что этап взят.
+        """
+        end = self._clock() + max(0.0, float(seconds))
+        while True:
+            if not self._active():
+                return False
+            if not self._report(CHECKPOINT_RPC, CHECKPOINT_RPC_BODY, "ice_checkpoint_report"):
+                return False
+            remaining = end - self._clock()
+            if remaining <= 0.0:
+                return True
+            if not self._sleep(min(self.CHECKPOINT_RPC_INTERVAL, remaining)):
+                return False
+
+    def _await_reward(self) -> bool:
+        """Ждать награду, отчитываясь о финише.
+
+        С прихода на финиш клиент шлёт rpc 436 01080000 каждые 0.31 с, и
+        итог приходит только через несколько секунд таких отчётов. Без
+        них бот стоит на финише, а забег для сервера продолжается.
+        """
+        end = self._clock() + self.REWARD_TIMEOUT
+        while True:
+            if not self._active():
+                return False
+            # Отчёт уходит первым, как у клиента: в записи 436 стоит на
+            # той же миллисекунде, что и прыжок на финиш.
+            if not self._report(FINISH_RPC, FINISH_RPC_BODY, "ice_finish_report"):
+                return False
+            if self._reward_ready:
+                return True
+            if self._clock() >= end:
+                break
+            if not self._sleep(self.FINISH_RPC_INTERVAL):
+                return False
+        with self._lock:
+            seen = list(self._seen)
+        self._log(f"не дождался: окно награды · видел iid {seen or 'ничего'}")
+        return False
+
     def _run_course(self) -> bool:
-        """Задержка, чекпоинт, задержка, финиш.
+        """Задержка, чекпоинт, отчёт, задержка, финиш.
 
         Обе задержки берутся из настроек: сколько секунд ждать от начала
         забега до перемещения на чекпоинт и сколько — от прихода на
@@ -661,7 +743,9 @@ class IceBridgeTask(BaseTask):
         if not self._walk_to(CHECKPOINT, started + delay_checkpoint, "чекпоинта"):
             return False
         self._log(f"чекпоинт на {self._clock() - started:.1f} с")
-        if not self._walk_to(FINISH, self._clock() + delay_finish, "финиша"):
+        if not self._checkpoint_hold(delay_finish):
+            return False
+        if not self._walk_to(FINISH, self._clock(), "финиша"):
             return False
         self._log(f"финиш на {self._clock() - started:.1f} с")
         return True
@@ -673,7 +757,7 @@ class IceBridgeTask(BaseTask):
         его закрывает on_dialog. Здесь именно итог забега с местом и
         призами.
         """
-        if not self._await(lambda: self._reward_ready, self.REWARD_TIMEOUT, "окно награды"):
+        if not self._await_reward():
             return False
         with self._lock:
             self.wins += 1

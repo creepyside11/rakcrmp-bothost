@@ -239,8 +239,12 @@ class CycleOrder(unittest.TestCase):
         task, bot = make_task()
         self._run(task, bot)
 
+        # Отчёты о прогрессе идут своим потоком с частотой, их порядок
+        # проверяется отдельно: здесь важен каркас забега.
+        skeleton = [call for call in bot.session.rpc_calls
+                    if call[0] in (icebridge.TABLET_RPC, icebridge.GAME_RPC)]
         self.assertEqual(
-            bot.session.rpc_calls,
+            skeleton,
             [
                 (413, icebridge.TABLET_RPC_BODY),
                 (357, icebridge.GAME_ENTER),
@@ -870,6 +874,77 @@ class DeliveryParams(unittest.TestCase):
 
         reliability, _, _ = get_delivery_params(packet_name="interface_device_info")
         self.assertEqual(reliability, PacketReliability.RELIABLE)
+
+
+
+class ProgressReports(unittest.TestCase):
+    """Отчёты о прогрессе: без них забег не закрывается.
+
+    Клиент не просто стоит на точке — пока идёт этап, он раз в полсекунды
+    сообщает серверу, что он на этапе. Позиция на месте, а этап не закрыт:
+    бот стоит на финише, игра идёт, награды нет. Именно это и было видно
+    вживую.
+    """
+
+    def test_the_checkpoint_reports_at_the_capture_cadence(self):
+        # 123.64 приход, дальше 314 f501 каждые 0.51 с — 30 штук за 15 с.
+        task, bot = make_task()
+        task._checkpoint_hold(15.0)
+
+        reports = [call for call in bot.session.rpc_calls if call[0] == 314]
+        self.assertGreaterEqual(len(reports), 29)
+        self.assertLessEqual(len(reports), 31)
+        self.assertEqual(reports[0][1], b"\xf5\x01")
+
+    def test_the_finish_reports_at_the_capture_cadence(self):
+        # 138.84 приход, дальше 436 01080000 каждые 0.31 с.
+        task, bot = make_task()
+        task.REWARD_TIMEOUT = 9.0
+        task._await_reward()
+
+        reports = [call for call in bot.session.rpc_calls if call[0] == 436]
+        self.assertGreaterEqual(len(reports), 28)
+        self.assertLessEqual(len(reports), 31)
+        self.assertEqual(reports[0][1], b"\x01\x08\x00\x00")
+
+    def test_the_first_checkpoint_report_goes_out_even_without_a_delay(self):
+        # Без отчёта сервер не видит, что этап взят, поэтому он уходит
+        # и при нулевой задержке.
+        task, bot = make_task()
+        task._checkpoint_hold(0.0)
+
+        self.assertEqual([call[0] for call in bot.session.rpc_calls], [314])
+
+    def test_the_first_finish_report_goes_out_before_the_reward_is_ready(self):
+        task, bot = make_task()
+        task._reward_ready = True
+        self.assertTrue(task._await_reward())
+
+        self.assertEqual([call[0] for call in bot.session.rpc_calls], [436])
+
+    def test_reports_stop_when_the_reward_arrives(self):
+        task, bot = make_task()
+        task.REWARD_TIMEOUT = 60.0
+        sent = []
+
+        def send_rpc_raw(rpc_id, payload=b"", name=""):
+            sent.append(rpc_id)
+            if len(sent) == 5:
+                task._reward_ready = True
+            return True
+
+        bot.session.send_rpc_raw = send_rpc_raw
+
+        self.assertTrue(task._await_reward())
+        self.assertEqual(len(sent), 5)
+
+    def test_a_stopped_session_stops_the_reports(self):
+        task, bot = make_task()
+        task.REWARD_TIMEOUT = 60.0
+        task.running = False
+
+        self.assertFalse(task._await_reward())
+        self.assertEqual(bot.session.rpc_calls, [])
 
 
 class Registry(unittest.TestCase):
