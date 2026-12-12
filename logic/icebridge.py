@@ -71,6 +71,15 @@ MODE_PRESS = {"b": 4, "t": 5}
 PLAY_PRESS = {"b": 4, "id": 2, "t": 5}
 PRESS_GAP = 2.0
 
+# Пауза после того, как планшет открылся. В записях человек жмёт раздел
+# через 2.4 и 3.9 секунды после появления планшета. Мгновенное нажатие
+# уходит в ещё не открытый экран, и сервер молча его глотает: планшет
+# остаётся висеть, меню не приходит.
+TABLET_SETTLE = 1.5
+
+# Сколько раз пробовать открыть планшет за цикл, прежде чем сдаться.
+TABLET_ATTEMPTS = 2
+
 # Закрыть меню: клиент так делает, когда нажатие не прошло, чтобы сбросить
 # экран перед следующей попыткой.
 MENU_CLOSE = {"c": 1}
@@ -156,6 +165,8 @@ class IceBridgeTask(BaseTask):
     SPAWN_TIMEOUT = SPAWN_TIMEOUT
     SPAWN_SETTLE = SPAWN_SETTLE
     PRESS_GAP = PRESS_GAP
+    TABLET_SETTLE = TABLET_SETTLE
+    TABLET_ATTEMPTS = TABLET_ATTEMPTS
     COOLDOWN = COOLDOWN
     RETRY_PAUSE = RETRY_PAUSE
     LEVEL_PAUSE = LEVEL_PAUSE
@@ -178,6 +189,8 @@ class IceBridgeTask(BaseTask):
         # Меню пришло с i=1 — событие закрыто. Причина в уведомлении.
         self._menu_blocked = False
         self._level_needed = 0
+        # Последние увиденные интерфейсы: печатаются при неудаче.
+        self._seen = []
         # Режим выбирается один раз за сессию: в записи 15:46 второй заход
         # обошёлся одним нажатием, потому что вкладка уже стояла. Флаг
         # сбрасывается, если забег не начался, — тогда выбираем заново.
@@ -228,6 +241,13 @@ class IceBridgeTask(BaseTask):
     def on_receive_json(self, interface_id, data):
         """Следить за шагами события по ответам сервера."""
         try:
+            if self.running:
+                # Короткая летопись того, что приходит. Без неё разбор
+                # упирается в догадки: видно «не дождался меню», а что
+                # сервер прислал вместо него — нет.
+                with self._lock:
+                    self._seen.append(int(interface_id))
+                    del self._seen[:-12:]
             self._consume(interface_id, data)
         except Exception as exc:
             self._log(f"разбор iid={interface_id} упал: {type(exc).__name__}: {exc}")
@@ -334,7 +354,9 @@ class IceBridgeTask(BaseTask):
                 return True
             if not self._sleep(0.2):
                 return False
-        self._log(f"не дождался: {what}")
+        with self._lock:
+            seen = list(self._seen)
+        self._log(f"не дождался: {what} · видел iid {seen or 'ничего'}")
         return False
 
     # --- движение --------------------------------------------------------
@@ -438,10 +460,32 @@ class IceBridgeTask(BaseTask):
     # --- шаги забега -----------------------------------------------------
 
     def _open_tablet(self) -> bool:
-        self._log("открываю планшет")
-        if not self.session.send_rpc_raw(TABLET_RPC, TABLET_RPC_BODY, "ice_tablet"):
-            return False
-        return self._await(lambda: self._tablet_ready, self.TABLE_TIMEOUT, "планшет")
+        for attempt in range(1, self.TABLET_ATTEMPTS + 1):
+            self._log(f"открываю планшет (попытка {attempt})")
+            if not self.session.send_rpc_raw(TABLET_RPC, TABLET_RPC_BODY, "ice_tablet"):
+                return False
+            if not self._await(lambda: self._tablet_ready, self.TABLE_TIMEOUT, "планшет"):
+                # Планшет мог уже открыться и остаться висеть. Повторный
+                # rpc 413 по открытому — это переключатель, он его закроет,
+                # и следующая попытка начнётся с пустого экрана.
+                self._close_tablet()
+                if not self._wait_closed():
+                    return False
+                continue
+            # Клиент жмёт раздел не сразу: планшет ещё дорисовывается.
+            if not self._sleep(self.TABLET_SETTLE):
+                return False
+            return True
+        return False
+
+    def _close_tablet(self) -> None:
+        self.session.send_json(TABLET_INTERFACE, {"c": 1})
+
+    def _wait_closed(self) -> bool:
+        """Дождаться, что планшет закрылся, прежде чем открывать заново."""
+        with self._lock:
+            self._tablet_ready = False
+        return self._sleep(1.0)
 
     def _choose_section(self) -> bool:
         self._log("раздел событий")
@@ -537,14 +581,18 @@ class IceBridgeTask(BaseTask):
     def _cycle(self) -> None:
         self._reset_cycle()
         if not self._open_tablet():
+            self._close_tablet()
             return
         if not self._choose_section():
+            self._close_tablet()
             return
         if not self._press_play():
             self.session.send_json(MENU_INTERFACE, dict(MENU_CLOSE))
+            self._close_tablet()
             return
         if not self._enter_game():
             self._leave_game()
+            self._close_tablet()
             return
 
         self.runs += 1

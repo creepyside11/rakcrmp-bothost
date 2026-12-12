@@ -624,6 +624,103 @@ class EntryFromSecondCapture(unittest.TestCase):
         self.assertEqual(slept, [icebridge.PRESS_GAP])
 
 
+
+class TabletRetries(unittest.TestCase):
+    """Планшет открывается не с первого раза, и повтор не должен его закрыть."""
+
+    def test_settle_happens_after_open(self):
+        task, bot = make_task()
+        slept = []
+        task._sleep = lambda seconds: (slept.append(seconds), True)[1]
+        task._tablet_ready = True
+
+        self.assertTrue(task._open_tablet())
+        self.assertEqual(slept, [icebridge.TABLET_SETTLE])
+
+    def test_a_failed_open_closes_the_tablet_before_retrying(self):
+        # rpc 413 по открытому планшету — переключатель: повтор без
+        # закрытия просто выключил бы его.
+        task, bot = make_task()
+        task.TABLE_TIMEOUT = 0.0
+        task.TABLET_ATTEMPTS = 2
+
+        opened = []
+
+        def rpc(rpc_id, payload=b"", name=""):
+            opened.append(rpc_id)
+            return True
+
+        bot.session.send_rpc_raw = rpc
+        task._open_tablet()
+
+        self.assertEqual(opened, [413, 413])
+        self.assertIn((113, {"c": 1}), bot.session.json_calls)
+
+    def test_each_attempt_has_its_own_log_line(self):
+        task, bot = make_task()
+        task.TABLE_TIMEOUT = 0.0
+        task.TABLET_ATTEMPTS = 2
+        task._tablet_ready = False
+
+        task._open_tablet()
+
+        attempts = [line for line in bot.logs if "попытка" in line]
+        self.assertEqual(len(attempts), 2)
+        self.assertIn("попытка 1", attempts[0])
+        self.assertIn("попытка 2", attempts[1])
+
+    def test_the_failure_log_names_what_arrived(self):
+        task, bot = make_task()
+        task.TABLE_TIMEOUT = 0.0
+        task._tablet_ready = False
+        task._seen = [113, 13, 112]
+
+        task._open_tablet()
+
+        failure = [line for line in bot.logs if "не дождался" in line]
+        self.assertTrue(failure)
+        self.assertIn("113", failure[0])
+        self.assertIn("112", failure[0])
+
+    def test_seen_list_is_capped(self):
+        task, bot = make_task()
+        for interface_id in range(100, 130):
+            task.on_receive_json(interface_id, {})
+
+        self.assertEqual(len(task._seen), 12)
+        self.assertEqual(task._seen[-1], 129)
+
+    def test_a_failed_cycle_closes_the_tablet(self):
+        task, bot = make_task()
+        task._open_tablet = lambda: False
+
+        task._cycle()
+
+        self.assertIn((113, {"c": 1}), bot.session.json_calls)
+
+
+    def test_our_json_payload_is_byte_identical_to_the_client(self):
+        # Сверено с записью 15:46: клиент шлёт ровно эти байты.
+        from samp.interfaces import build_json_packet
+
+        self.assertEqual(
+            build_json_packet(113, {"a": 24, "o": 1}).hex(),
+            "1b71000e0000007b2261223a32342c226f223a317d",
+        )
+        self.assertEqual(
+            build_json_packet(30, {"b": 4, "t": 5}).hex(),
+            "1b1e000d0000007b2262223a342c2274223a357d",
+        )
+        self.assertEqual(
+            build_json_packet(30, {"b": 4, "id": 2, "t": 5}).hex(),
+            "1b1e00140000007b2262223a342c226964223a322c2274223a357d",
+        )
+        self.assertEqual(
+            build_json_packet(128, {"c": 1}).hex(),
+            "1b8000070000007b2263223a317d",
+        )
+
+
 class Registry(unittest.TestCase):
     def test_task_is_known_and_quiet(self):
         self.assertIn(icebridge.TASK_KEY, KNOWN_TASKS)
