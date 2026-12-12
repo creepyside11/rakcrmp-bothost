@@ -775,6 +775,65 @@ class TabletRetries(unittest.TestCase):
         self.assertIn('"n"', logged)
 
 
+class DeliveryParams(unittest.TestCase):
+    """Надёжность доставки JSON-интерфейсов сверена с записями.
+
+    Клиент шлёт их как RELIABLE (2), без канала: 21 из 21 в 15:46, 9 из 9
+    в 19:29, 14 из 14 в 18:08. У нас было RELIABLE_ORDERED в канале 0 —
+    общий ordered-поток, где разрыв держит пакет в буфере и сервер не
+    доводит его до приложения.
+    """
+
+    def test_interface_sync_is_plain_reliable(self):
+        from samp.constants import PacketReliability
+        from samp.sender import get_delivery_params
+
+        reliability, _, _ = get_delivery_params(packet_name="interface_sync")
+        self.assertEqual(reliability, PacketReliability.RELIABLE)
+
+    def test_interface_sync_is_not_ordered(self):
+        from samp.constants import PacketReliability
+        from samp.sender import get_delivery_params
+
+        reliability, _, _ = get_delivery_params(packet_name="interface_sync")
+        self.assertNotEqual(reliability, PacketReliability.RELIABLE_ORDERED)
+
+    def test_interface_sync_uses_system_priority(self):
+        # На MEDIUM сервер пакет получает, а обработчик его игнорирует.
+        # Это записано в sender.py про авторизацию, и «Ледяные мосты»
+        # встали ровно на этом: планшет открывался, нажатие пропадало.
+        from samp.constants import PacketPriority
+        from samp.sender import get_delivery_params
+
+        _, priority, _ = get_delivery_params(packet_name="interface_sync")
+        self.assertEqual(priority, PacketPriority.SYSTEM_PRIORITY)
+
+    def test_every_working_interface_uses_the_same_mode(self):
+        # Один и тот же режим у всех интерфейсов, которые обязаны
+        # доходить до обработчика сервера.
+        from samp.constants import PacketPriority, PacketReliability
+        from samp.sender import PACKET_DELIVERY
+
+        working = (
+            "interface_spawn_select",
+            "interface_auth_password",
+            "interface_notification_response",
+            "interface_close_reward",
+            "interface_sync",
+        )
+        for name in working:
+            reliability, priority, _ = PACKET_DELIVERY[name]
+            self.assertEqual(reliability, PacketReliability.RELIABLE, name)
+            self.assertEqual(priority, PacketPriority.SYSTEM_PRIORITY, name)
+
+    def test_device_info_matches_the_same_rule(self):
+        from samp.constants import PacketReliability
+        from samp.sender import get_delivery_params
+
+        reliability, _, _ = get_delivery_params(packet_name="interface_device_info")
+        self.assertEqual(reliability, PacketReliability.RELIABLE)
+
+
 class Registry(unittest.TestCase):
     def test_task_is_known_and_quiet(self):
         self.assertIn(icebridge.TASK_KEY, KNOWN_TASKS)
