@@ -53,6 +53,9 @@ def make_task():
     bot = FakeBot()
     task = IceBridgeTask(bot)
     task.running = True
+    # Паузы-секунды в тестах не нужны: они реальные и складываются в
+    # минуты. Кто проверяет саму паузу — подменяет _sleep у себя.
+    task._sleep = lambda seconds: True
     return task, bot
 
 
@@ -227,6 +230,7 @@ class CycleOrder(unittest.TestCase):
             bot.session.json_calls,
             [
                 (113, icebridge.TABLET_SECTION),
+                (30, icebridge.MODE_PRESS),
                 (30, icebridge.PLAY_PRESS),
                 (128, icebridge.REWARD_CLOSE),
             ],
@@ -497,6 +501,127 @@ class SpawnGate(unittest.TestCase):
         task._run_loop()
 
         self.assertEqual(slept[0], icebridge.SPAWN_SETTLE)
+
+
+
+class EntryFromSecondCapture(unittest.TestCase):
+    """Сверка с записью 18:08 — там нажатия видны по отдельности.
+
+    Аккаунт третьего уровня на 80.66.82.124: планшет открылся, меню пришло,
+    но забег не начался — сервер ответил «Нужен 4 уровень». Заодно видно,
+    что в меню жмут дважды и что окно надо закрывать.
+    """
+
+    def test_mode_press_comes_before_play(self):
+        self.assertEqual(icebridge.MODE_PRESS, {"b": 4, "t": 5})
+        self.assertEqual(icebridge.PLAY_PRESS, {"b": 4, "id": 2, "t": 5})
+
+    def test_notice_close_matches_the_capture(self):
+        self.assertEqual(
+            icebridge.NOTICE_CLOSE, {"c": 13, "t": 1, "s": -1, "b": 0}
+        )
+
+    def test_menu_close(self):
+        self.assertEqual(icebridge.MENU_CLOSE, {"c": 1})
+
+    def test_blocked_menu_has_no_play_press(self):
+        task, bot = make_task()
+        task._consume(30, {"a": 0, "bc": 0, "d": 0, "do": 0, "i": 1, "lc": 0, "o": 1})
+
+        self.assertTrue(task._menu_ready)
+        self.assertTrue(task._menu_blocked)
+
+    def test_open_menu_is_not_blocked(self):
+        # В рабочей записи 15:46 ключа i нет вовсе.
+        task, bot = make_task()
+        task._consume(30, {"a": 0, "bc": 172, "d": 2, "do": 300, "lc": 1000, "ln": 1, "o": 1})
+
+        self.assertFalse(task._menu_blocked)
+
+    def test_level_notice_is_read(self):
+        task, bot = make_task()
+        task._consume(13, {"o": 1, "t": 2, "i": "Нужен 4 уровень", "d": 4})
+
+        self.assertEqual(task._level_needed, 4)
+        self.assertEqual(task._cooldown_left, 0.0)
+
+    def test_notice_is_closed_with_the_client_payload(self):
+        task, bot = make_task()
+        task._consume(13, {"o": 1, "t": 2, "i": "Нужен 4 уровень", "d": 4})
+
+        self.assertIn((13, icebridge.NOTICE_CLOSE), bot.session.json_calls)
+
+    def test_a_window_without_body_is_not_answered(self):
+        # c=1 — это уже закрытие, отвечать на него нечем.
+        task, bot = make_task()
+        task._consume(13, {"o": 1, "c": 1})
+
+        self.assertEqual(bot.session.json_calls, [])
+
+    def test_blocked_section_closes_the_menu_and_stops(self):
+        task, bot = make_task()
+
+        def send_json(interface_id, data, **kwargs):
+            bot.session.json_calls.append((interface_id, dict(data)))
+            if interface_id == icebridge.TABLET_INTERFACE:
+                task._consume(30, {"a": 0, "i": 1, "o": 1})
+            return True
+
+        bot.session.send_json = send_json
+        task._tablet_ready = True
+
+        self.assertFalse(task._choose_section())
+        self.assertIn((30, icebridge.MENU_CLOSE), bot.session.json_calls)
+        self.assertNotIn((30, icebridge.MODE_PRESS), bot.session.json_calls)
+
+    def test_level_gives_a_long_pause_not_a_cooldown(self):
+        task, bot = make_task()
+        bot.position = (846.16, 795.21, 13.43)
+        waited = []
+        task._stop_event = mock.Mock()
+        task._stop_event.is_set.return_value = False
+        task._stop_event.wait.side_effect = lambda s: (waited.append(s), True)[1]
+
+        def cycle():
+            task._level_needed = 4
+
+        task._cycle = cycle
+        task._run_loop()
+
+        self.assertEqual(waited[0], icebridge.LEVEL_PAUSE)
+
+    def test_mode_is_selected_once_per_session(self):
+        # В записи 15:46 второй заход обошёлся без нажатия вкладки.
+        task, bot = make_task()
+        task._match_found = True
+
+        task._press_play()
+        first = [call for call in bot.session.json_calls if call[1] == icebridge.MODE_PRESS]
+        bot.session.json_calls.clear()
+        task._press_play()
+        second = [call for call in bot.session.json_calls if call[1] == icebridge.MODE_PRESS]
+
+        self.assertEqual(len(first), 1)
+        self.assertEqual(second, [])
+
+    def test_a_failed_search_selects_the_mode_again(self):
+        task, bot = make_task()
+        task._match_found = False
+        task.MATCH_TIMEOUT = 0.0
+
+        task._press_play()
+        self.assertFalse(task._mode_selected)
+
+    def test_presses_are_two_seconds_apart(self):
+        task, bot = make_task()
+        slept = []
+        task._sleep = lambda seconds: (slept.append(seconds), True)[1]
+        task._searching = False
+        task._match_found = True
+
+        task._press_play()
+
+        self.assertEqual(slept, [icebridge.PRESS_GAP])
 
 
 class Registry(unittest.TestCase):

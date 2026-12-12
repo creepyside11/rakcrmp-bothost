@@ -62,8 +62,24 @@ NOTIFICATION_INTERFACE = 13
 TABLET_RPC = 413
 TABLET_RPC_BODY = b"\x0e\x00\x00\x00\x04"
 TABLET_SECTION = {"a": 24, "o": 1}
+
+# В меню два нажатия, а не одно. Первое — t=5 без id, второе — t=5 с id=2.
+# В записи 18:08 они идут парой с зазором в две секунды, и после второго
+# сервер ищет игру. Второе без первого не работает: меню открылось, а
+# забег не начался — это и было видно вживую.
+MODE_PRESS = {"b": 4, "t": 5}
 PLAY_PRESS = {"b": 4, "id": 2, "t": 5}
+PRESS_GAP = 2.0
+
+# Закрыть меню: клиент так делает, когда нажатие не прошло, чтобы сбросить
+# экран перед следующей попыткой.
+MENU_CLOSE = {"c": 1}
 REWARD_CLOSE = {"c": 1}
+
+# Закрыть уведомление. В обеих записях клиент отвечает на каждое окно
+# именно так: c=13, t=1, s=-1, b=0. Незакрытое окно висит поверх меню и
+# перекрывает нажатия — в том числе окно лимита подарков.
+NOTICE_CLOSE = {"c": 13, "t": 1, "s": -1, "b": 0}
 
 # Вход на арену и выход с неё. Тело — один байт.
 GAME_RPC = 357
@@ -100,6 +116,9 @@ REWARD_TIMEOUT = 25.0
 # дорого, чтобы ждать её после обычного таймаута.
 RETRY_PAUSE = 10.0
 
+# Событие закрыто по уровню: через десять секунд ничего не изменится.
+LEVEL_PAUSE = 300.0
+
 # Ждём спавн, а не коннект: задача поднимается на onconnect, когда впереди
 # ещё выбор вокзала и капча. Планшет, отправленный из зоны авторизации,
 # уходит в пустоту.
@@ -114,6 +133,10 @@ SPAWN_SETTLE = 10.0
 _COOLDOWN = re.compile(r"осталось\D{0,3}(\d+)\s*:\s*(\d{1,2})", re.IGNORECASE)
 _UNAVAILABLE = re.compile(r"недоступна|недоступно", re.IGNORECASE)
 
+# «Нужен 4 уровень» — событие не по рангу. Уровень растёт часами, поэтому
+# это не кулдаун на минуту: ждём долго и пишем в лог причину.
+_LEVEL_NEEDED = re.compile(r"нужен\s+(\d+)\s*уров", re.IGNORECASE)
+
 # Окна, которые закрывать нельзя ни при каких условиях: это не «лимит
 # подарков», а проверка на бота.
 _PROTECTED = re.compile(r"капч|captcha|античит|anti[ -]?cheat|проверка на бота")
@@ -122,10 +145,20 @@ _PROTECTED = re.compile(r"капч|captcha|античит|anti[ -]?cheat|про�
 class IceBridgeTask(BaseTask):
     """Забег «Ледяные мосты» по кругу: вход, чекпоинт, финиш, награда."""
 
-    # Сроки ожидания — атрибутами класса, как у остальных задач: тест
-    # может сжать их до нуля и не ждать три минуты впустую.
+    # Сроки и паузы — атрибутами класса, как у остальных задач. Модульные
+    # константы читаются один раз при импорте, и подменить их в тесте
+    # нельзя: прогон молча ждал реальные сто двадцать секунд вместо того,
+    # чтобы упасть на проверке. Внутри задач — только self.
+    TABLE_TIMEOUT = TABLE_TIMEOUT
+    MATCH_TIMEOUT = MATCH_TIMEOUT
+    ARENA_TIMEOUT = ARENA_TIMEOUT
+    REWARD_TIMEOUT = REWARD_TIMEOUT
     SPAWN_TIMEOUT = SPAWN_TIMEOUT
     SPAWN_SETTLE = SPAWN_SETTLE
+    PRESS_GAP = PRESS_GAP
+    COOLDOWN = COOLDOWN
+    RETRY_PAUSE = RETRY_PAUSE
+    LEVEL_PAUSE = LEVEL_PAUSE
 
     def __init__(self, bot_instance):
         super().__init__(bot_instance)
@@ -142,6 +175,13 @@ class IceBridgeTask(BaseTask):
         self._reward_ready = False
         self._cooldown_left = 0.0
         self._told_search = False
+        # Меню пришло с i=1 — событие закрыто. Причина в уведомлении.
+        self._menu_blocked = False
+        self._level_needed = 0
+        # Режим выбирается один раз за сессию: в записи 15:46 второй заход
+        # обошёлся одним нажатием, потому что вкладка уже стояла. Флаг
+        # сбрасывается, если забег не начался, — тогда выбираем заново.
+        self._mode_selected = False
 
         self.runs = 0
         self.wins = 0
@@ -180,6 +220,8 @@ class IceBridgeTask(BaseTask):
             self._reward_ready = False
             self._cooldown_left = 0.0
             self._told_search = False
+            self._menu_blocked = False
+            self._level_needed = 0
 
     # --- приём от сервера ------------------------------------------------
 
@@ -201,6 +243,9 @@ class IceBridgeTask(BaseTask):
             if interface_id == MENU_INTERFACE and isinstance(data, dict):
                 if "o" in data:
                     self._menu_ready = True
+                    # i=1 в записи 18:08 пришло вместе с «Нужен 4 уровень».
+                    # В рабочей записи 15:46 этого ключа нет вовсе.
+                    self._menu_blocked = bool(data.get("i"))
                 return
             if interface_id == MATCH_INTERFACE and isinstance(data, dict):
                 state = str(data.get("s") or "")
@@ -214,7 +259,12 @@ class IceBridgeTask(BaseTask):
                     self._reward_ready = True
                 return
             if interface_id == NOTIFICATION_INTERFACE and isinstance(data, dict):
-                self._read_notification(str(data.get("i") or ""))
+                notice = str(data.get("i") or "")
+                self._read_notification(notice)
+                if data.get("o") and notice:
+                    # Окно висит поверх экрана, пока его не закроют. В
+                    # обеих записях клиент отвечает на каждое одинаково.
+                    self.session.send_json(NOTIFICATION_INTERFACE, dict(NOTICE_CLOSE))
 
     def _read_notification(self, text: str) -> None:
         """Кулдаун и отказ сервера приходят уведомлением, а не ошибкой."""
@@ -225,8 +275,13 @@ class IceBridgeTask(BaseTask):
             match = _COOLDOWN.search(text)
             if match:
                 left = int(match.group(1)) * 60 + int(match.group(2))
-            self._cooldown_left = max(left, COOLDOWN)
+            self._cooldown_left = max(left, self.COOLDOWN)
             self._log(f"игра недоступна, жду {self._cooldown_left:.0f} с")
+            return
+        level = _LEVEL_NEEDED.search(text)
+        if level:
+            self._level_needed = int(level.group(1))
+            self._log(f"событие закрыто: нужен {self._level_needed} уровень")
             return
         if "награда за чекпоинт" in text.casefold():
             self._log("чекпоинт засчитан")
@@ -277,7 +332,7 @@ class IceBridgeTask(BaseTask):
                 return False
             if check():
                 return True
-            if self._stop_event.wait(0.2):
+            if not self._sleep(0.2):
                 return False
         self._log(f"не дождался: {what}")
         return False
@@ -386,25 +441,44 @@ class IceBridgeTask(BaseTask):
         self._log("открываю планшет")
         if not self.session.send_rpc_raw(TABLET_RPC, TABLET_RPC_BODY, "ice_tablet"):
             return False
-        return self._await(lambda: self._tablet_ready, TABLE_TIMEOUT, "планшет")
+        return self._await(lambda: self._tablet_ready, self.TABLE_TIMEOUT, "планшет")
 
     def _choose_section(self) -> bool:
         self._log("раздел событий")
         if not self.session.send_json(TABLET_INTERFACE, dict(TABLET_SECTION)):
             return False
-        return self._await(lambda: self._menu_ready, TABLE_TIMEOUT, "меню мини-игры")
+        if not self._await(lambda: self._menu_ready, self.TABLE_TIMEOUT, "меню мини-игры"):
+            return False
+        if self._menu_blocked:
+            reason = f"нужен {self._level_needed} уровень" if self._level_needed else "меню закрыто"
+            self._log(f"игра недоступна: {reason}")
+            self.session.send_json(MENU_INTERFACE, dict(MENU_CLOSE))
+            return False
+        return True
 
     def _press_play(self) -> bool:
-        """Нажать «играть» и дождаться соперника.
+        """Выбрать режим, нажать «играть», дождаться соперника.
 
-        Возвращает False, если сервер сказал про кулдаун: тогда цикл
-        уходит в паузу, а не в повторное тыканье кнопки.
+        Два нажатия, а не одно: сначала вкладка режима (b=4, t=5), через
+        две секунды играть (b=4, id=2, t=5). В записи 18:08 видно, что
+        вкладка нужна — без неё меню открылось, а забег не начался.
+
+        Возвращает False, если сервер сказал про кулдаун или про уровень:
+        тогда цикл уходит в паузу, а не в повторное тыканье кнопки.
         """
+        if not self._mode_selected:
+            self._log("выбираю режим")
+            if not self.session.send_json(MENU_INTERFACE, dict(MODE_PRESS)):
+                return False
+            if not self._sleep(self.PRESS_GAP):
+                return False
+            self._mode_selected = True
+
         self._log("жму играть")
         if not self.session.send_json(MENU_INTERFACE, dict(PLAY_PRESS)):
             return False
 
-        end = time.monotonic() + MATCH_TIMEOUT
+        end = time.monotonic() + self.MATCH_TIMEOUT
         while time.monotonic() < end:
             if not self._active():
                 return False
@@ -417,16 +491,18 @@ class IceBridgeTask(BaseTask):
                 if self._searching and not self._told_search:
                     self._told_search = True
                     self._log("поиск игры пошёл")
-            if self._stop_event.wait(0.2):
+            if not self._sleep(0.2):
                 return False
         self._log("поиск игры не завершился")
+        # Вкладка могла слететь: в следующий раз выбираем режим заново.
+        self._mode_selected = False
         return False
 
     def _enter_game(self) -> bool:
         self._log("захожу на арену")
         if not self.session.send_rpc_raw(GAME_RPC, GAME_ENTER, "ice_enter"):
             return False
-        return self._await(self._on_arena, ARENA_TIMEOUT, "телепорт на арену")
+        return self._await(self._on_arena, self.ARENA_TIMEOUT, "телепорт на арену")
 
     def _run_course(self) -> bool:
         """Чекпоинт к пятнадцатой секунде, финиш к тридцать пятой."""
@@ -447,7 +523,7 @@ class IceBridgeTask(BaseTask):
         его закрывает on_dialog. Здесь именно итог забега с местом и
         призами.
         """
-        if not self._await(lambda: self._reward_ready, REWARD_TIMEOUT, "окно награды"):
+        if not self._await(lambda: self._reward_ready, self.REWARD_TIMEOUT, "окно награды"):
             return False
         with self._lock:
             self.wins += 1
@@ -465,6 +541,7 @@ class IceBridgeTask(BaseTask):
         if not self._choose_section():
             return
         if not self._press_play():
+            self.session.send_json(MENU_INTERFACE, dict(MENU_CLOSE))
             return
         if not self._enter_game():
             self._leave_game()
@@ -489,7 +566,7 @@ class IceBridgeTask(BaseTask):
             if not self._wait_in_world():
                 # Спавна нет или задачу остановили. Пауза в любом случае:
                 # иначе цикл крутится на месте и жжёт процессор.
-                if self._stop_event.wait(RETRY_PAUSE):
+                if self._stop_event.wait(self.RETRY_PAUSE):
                     break
                 continue
 
@@ -504,11 +581,15 @@ class IceBridgeTask(BaseTask):
                 if self._cooldown_left:
                     # Сервер сам сказал, сколько ждать: его слово точнее.
                     pause = self._cooldown_left
+                elif self._level_needed:
+                    # Событие не по рангу: за десять секунд уровень не
+                    # вырастет, а долбить сервер незачем.
+                    pause = self.LEVEL_PAUSE
                 elif played:
-                    pause = COOLDOWN
+                    pause = self.COOLDOWN
                 else:
                     # Забега не было — кулдаун не наступил, ждать нечего.
-                    pause = RETRY_PAUSE
+                    pause = self.RETRY_PAUSE
                 self._cooldown_left = 0.0
             self._log(f"забегов {self.runs}, побед {self.wins}, пауза {pause:.0f} с")
             if self._stop_event.wait(pause):
