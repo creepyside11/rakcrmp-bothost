@@ -474,6 +474,75 @@ class TutorialInterfaceTests(unittest.TestCase):
         self.assertEqual(bot.api.json, [])
 
 
+class TripSkipTests(unittest.TestCase):
+    """Пропуск поездки — единственное окно, которое клиент подтверждает.
+
+    Эталон 06.11 (TAGANROG, обучение у дяди Славы, 1066 с):
+
+        713.63 << iid=13 {"o":1,"t":5,"i":"Хочешь пропустить поездку?",
+                          "d":10,"s":71,"k":"Да","b":0}
+        715.66 >> iid=13 {"c":13,"t":0,"s":71,"b":0}
+
+    Всё прочее клиент гасит (t=1). Разница принципиальная: единица
+    закрывает окно, ноль нажимает кнопку. Перепутать — значит никогда не
+    пропустить поездку и вместо этого закрыть окно впустую.
+    """
+
+    WINDOW = {"o": 1, "t": 5, "i": "Хочешь пропустить поездку?",
+              "d": 10, "s": 71, "k": "Да", "b": 0}
+
+    def _task(self):
+        bot = FakeBot()
+        task = AdBroadcastTask(bot)
+        task.running = True
+        task._later = lambda delay, fn, note="": fn()
+        task._stop_event = mock.Mock(wait=lambda timeout=None: False)
+        return bot, task
+
+    def test_the_window_is_confirmed_with_t_zero(self):
+        bot, task = self._task()
+        task.on_receive_json(13, dict(self.WINDOW))
+        self.assertEqual(bot.api.json, [(13, {"c": 13, "t": 0, "s": 71, "b": 0})])
+
+    def test_the_server_id_is_echoed(self):
+        # Другой s — значит и в ответ уходит другой s. Приём тот же, что с
+        # разделом событий в планшете: вернуть серверу его же id.
+        bot, task = self._task()
+        task.on_receive_json(13, {"o": 1, "t": 5, "i": "Хочешь пропустить поездку?",
+                                  "d": 10, "s": 37, "k": "Да", "b": 2})
+        self.assertEqual(bot.api.json, [(13, {"c": 13, "t": 0, "s": 37, "b": 2})])
+
+    def test_an_ordinary_toast_is_dismissed_not_confirmed(self):
+        bot, task = self._task()
+        task.on_receive_json(13, {"o": 1, "t": 5, "i": "Вы получили Бокситы",
+                                  "d": 10, "s": 22, "k": ">>", "b": 0})
+        self.assertNotIn((13, {"c": 13, "t": 0, "s": 22, "b": 0}), bot.api.json)
+
+    def test_an_expensive_shop_line_is_not_a_trip_skip(self):
+        # «дорог» ловится в «слишком дорого»: без составного условия бот
+        # жал бы кнопку покупки вместо пропуска поездки.
+        bot, task = self._task()
+        task.on_receive_json(13, {"o": 1, "t": 5, "i": "Это слишком дорого",
+                                  "d": 10, "s": 5, "k": "Да", "b": 0})
+        confirmed = [p for iid, p in bot.api.json if p.get("t") == 0]
+        self.assertEqual(confirmed, [])
+
+    def test_the_skip_is_dropped_when_the_task_is_stopped(self):
+        bot, task = self._task()
+        task.running = False
+        task.on_receive_json(13, dict(self.WINDOW))
+        self.assertEqual(bot.api.json, [])
+
+    def test_the_packet_body_matches_the_capture(self):
+        import json as _json
+
+        from samp.packets import PacketBuilder
+
+        packet = PacketBuilder.interface_notification_response(13, 0, 71, 0)
+        self.assertEqual(_json.loads(packet[7:].decode("utf-8")),
+                         {"b": 0, "c": 13, "s": 71, "t": 0})
+
+
 class SendTests(unittest.TestCase):
     def _task(self, messages=("купи слона",)):
         bot = FakeBot()

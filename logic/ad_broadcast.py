@@ -45,6 +45,26 @@
     второй кинематик и второй раз показывает цель. Потолок попыток
     (SKIP_TRIES) обязателен — иначе бот засыпал бы сервер пакетами.
 
+ПРОПУСК ПОЕЗДКИ
+    Отдельное окно, и отвечается оно не так, как все остальные:
+
+        713.63  << iid=13 {"o":1,"t":5,"i":"Хочешь пропустить поездку?",
+                           "d":10,"s":71,"k":"Да","b":0}
+        715.66  >> iid=13 {"c":13,"t":0,"s":71,"b":0}
+
+    Здесь t=0, а не 1. Единица — это «погасить», ноль — «нажать кнопку».
+    Всё остальное клиент гасит: тосты, «Вы получили Бокситы», «Цель
+    изменена», «непрочитанные уведомления». Подтверждается ровно одно
+    окно — пропуск поездки, и оно единственное, где в ответе нужен t=0.
+
+    s повторяется из окна, иначе сервер не поймёт, какую кнопку нажали.
+    Приём тот же, что с разделом событий в планшете: вернуть серверу его
+    собственный идентификатор.
+
+    Записи с этим окном: только 06.11 (TAGANROG, обучение у дяди Славы,
+    1066 с). В деках скип не записан, поэтому тайминг взят оттуда: между
+    окном и ответом 2.03 с.
+
 ПУЛ СООБЩЕНИЙ
     Сообщений может быть сколько угодно (до AD_MESSAGES_MAX). Каждый раз
     берётся одно случайное, и подряд одно и то же не повторяется: два
@@ -74,6 +94,11 @@ _TUTORIAL_NOTICE = re.compile(r"цель\s+изменен|прогресс\s+с�
 # Кинематик, который идёт уже после обучения. Его появление — признак того,
 # что отмена сработала.
 _POST_TUTORIAL = re.compile(r"cinematic_intro|после\s+обучен")
+
+# «Хочешь пропустить поездку?» — единственное окно, которое клиент
+# подтверждает. Условие составное намеренно: одного «дорог» мало, оно
+# ловится в «слишком дорого», и бот жал бы кнопку покупки.
+_TRIP_SKIP = re.compile(r"пропустить\s+(?:поездк|дорог)")
 
 
 def _tutorial_button(name, text, buttons):
@@ -132,6 +157,11 @@ CALL_DELAY = (1.9, 2.2)          # как у звонков в сюжетке
 # ровно то, что уходило в записи: {"c":13,"t":1,"s":-1,"b":0}.
 NOTICE_DEFAULT = (-1, 0)
 
+# Окно пропуска поездки. Отвечается иначе, чем все прочие всплывашки:
+# t=0 (подтвердить), а не t=1 (погасить), и s повторяется из окна.
+TRIP_SKIP_DELAY = (1.9, 2.2)     # 713.63 -> 715.66
+NOTICE_CONFIRM = 0              # поле t в ответе: 0 — нажать, 1 — погасить
+
 # Запасной заход по обучению, если маркеры не распознались. Ждём заметно
 # дольше, чем идут маркеры: всплывашка «Цель изменена» появляется примерно
 # через 6 с после спавна, и нажатие раньше неё уходит в пустоту, сжигая
@@ -188,6 +218,8 @@ class AdBroadcastTask(BaseTask):
     TUTORIAL_MENU_ITEM = TUTORIAL_MENU_ITEM
     TUTORIAL_MENU_INDEX = TUTORIAL_MENU_INDEX
     NOTICE_DEFAULT = NOTICE_DEFAULT
+    TRIP_SKIP_DELAY = TRIP_SKIP_DELAY
+    NOTICE_CONFIRM = NOTICE_CONFIRM
 
     def __init__(self, bot_instance):
         super().__init__(bot_instance)
@@ -355,6 +387,16 @@ class AdBroadcastTask(BaseTask):
                 # которой открывается меню обучения. Ждём её, а не таймер
                 # от спавна: нажатие раньше всплывашки уходит в пустоту.
                 text = clean(data.get("i"))
+                if text and _TRIP_SKIP.search(text.casefold()):
+                    s_field = _as_int(data.get("s"), NOTICE_DEFAULT[0])
+                    b_field = _as_int(data.get("b"), NOTICE_DEFAULT[1])
+                    self._say(f"окно «{text}» — пропускаю поездку")
+                    self._later(
+                        random.uniform(*self.TRIP_SKIP_DELAY),
+                        lambda: self._confirm_trip(s_field, b_field),
+                        f"поездка пропущена (s={s_field}, b={b_field})",
+                    )
+                    return
                 if text and _TUTORIAL_NOTICE.search(text.casefold()):
                     self._tutorial_at = time.monotonic()
                     self._tutorial_seen = True
@@ -412,6 +454,24 @@ class AdBroadcastTask(BaseTask):
         ok = self._json(NOTIFICATION_IID, {"c": 13, "t": 1, "s": int(s), "b": int(b)})
         if ok:
             self._say(f"нажал кнопку всплывашки (s={s}, b={b})")
+        return ok
+
+    def _confirm_trip(self, s: int, b: int) -> bool:
+        """Нажать «Да» в окне пропуска поездки.
+
+        t=0, а не 1: единица гасит окно, ноль нажимает кнопку. s и b
+        повторяют окно — сервер сверяет их с тем, что показывал.
+        """
+        with self._lock:
+            if not self._active():
+                return False
+        ok = self._json(
+            NOTIFICATION_IID,
+            {"c": NOTIFICATION_IID, "t": self.NOTICE_CONFIRM,
+             "s": int(s), "b": int(b)},
+        )
+        if not ok:
+            self._say("пропуск поездки не ушёл")
         return ok
 
     def _skip_chain(self) -> bool:
