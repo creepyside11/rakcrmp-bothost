@@ -271,7 +271,7 @@ async function boot() {
   if (TG?.initData) {
     TG.ready();
     TG.expand();
-    try { TG.setHeaderColor('#111113'); } catch {}
+    try { TG.setHeaderColor(document.querySelector('meta[name=theme-color]').content); } catch {}
     return doTelegram();
   }
   return showGate({ resume: true });

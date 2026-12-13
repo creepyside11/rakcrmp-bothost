@@ -1,0 +1,231 @@
+/* Сезонное оформление для панели и ручного режима. */
+:root {
+  --bg: #0c1717;
+  --panel: #172725;
+  --field: #101e1d;
+  --raised: #243533;
+  --stroke: #394b45;
+  --ink: #fff9ee;
+  --dim: #c6d3cc;
+  --mute: #a4b7ae;
+  --accent: #ffce8b;
+  --accent-hover: #ffe1a3;
+  --accent-ink: #28170f;
+  --active: #46202a;
+  --active-stroke: #9c5e50;
+  --ok: #8ce2b2;
+  --warn: #ffcc77;
+  --bad: #ffa39c;
+  --gold-line: #b28b535e;
+  --glass: linear-gradient(125deg, #1d3530, #182626 58%, #302326);
+  --ruby: linear-gradient(115deg, #c03642, #9f2039 68%, #8a1e32);
+  --tree: url("/art/noel/tree.webp");
+  --ball: url("/art/noel/ball.webp");
+  --gift: url("/art/noel/gift.webp");
+  --wreath: url("/art/noel/wreath.webp");
+  --garage: url("/art/noel/garage.webp");
+}
+body, .gate {
+  background: radial-gradient(ellipse at 18% 0, #1a3d34, transparent 680px),
+              radial-gradient(ellipse at 100% 420px, #39202a66, transparent 520px), var(--bg);
+}
+.bar, .rail { background: #101e1c; border-color: var(--gold-line); }
+.bar::after {
+  content: ""; position: absolute; inset: auto 0 -15px; height: 32px;
+  pointer-events: none; background: url("/art/noel/lights.svg") center repeat-x;
+}
+.mobile-brand::after {
+  content: ""; width: 30px; height: 34px;
+  background: var(--tree) center / contain no-repeat;
+}
+.live { background: #103428; border-color: #326048; }
+.live i { box-shadow: 0 0 7px currentColor; }
+.rail { background: linear-gradient(#101e1c 45%,#221a1e); overflow-y: auto; }
+.rail-nav { border-color: var(--gold-line); }
+.rail-nav::after {
+  content: ""; height: clamp(0px, 100dvh - 485px, 164px); margin-top: 20px;
+  background: var(--wreath) center / contain no-repeat;
+}
+.dock {
+  background: linear-gradient(105deg, #1a2c28, #221d21 75%);
+  padding-top: 6px;
+  border-color: #94734f; border-radius: 17px;
+}
+.dock::before {
+  content: ""; pointer-events: none; position: absolute; inset: -3px 14px auto; height: 6px;
+  background: radial-gradient(circle at 3px 3px, #fff4bf, #ce923f 1px, transparent 2px),
+              radial-gradient(circle at 10px 3px, #ffae88, #a12e38 1.5px, transparent 2.5px);
+  background-size: 14px 6px;
+}
+.dock-btn svg.nav-glyph { width: 21px; height: 21px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.rail-nav .dock-btn.on, .dock .dock-btn.on {
+  color: #ffe1ae; background: linear-gradient(125deg,#87273b,#591e2a);
+  border-color: #ae764e;
+}
+.dock-btn.on .nav-glyph { filter: drop-shadow(0 0 5px #ffd17a66); }
+.btn, .icon, input, select, textarea { border-radius: 10px; }
+.btn-solid {
+  color: #fff9f0; border-color: #e48d72; background: var(--ruby);
+  box-shadow: inset 0 1px #ffffff21, 0 4px 14px #4d081844;
+}
+.btn-solid:hover:not(:disabled) { background: #b52e42; border-color: var(--accent); }
+.btn:not(.btn-solid):not(.btn-danger):hover:not(:disabled),
+.icon:hover:not(:disabled), .opt:hover, .chip:hover { background-color: #30453f; border-color: #857658; }
+
+/* Баннеры. Снег движется за текстом, только в пределах иллюстрации. */
+.hero, .fleet-overview, .gate-card, .studio-header {
+  border-color: #997447; box-shadow: 0 10px 24px #0003;
+}
+.gate-art {
+  position: relative; overflow: hidden;
+  background: linear-gradient(0deg,var(--panel),transparent 44%),
+              url("/art/noel/garage-small.webp") 70% center / cover;
+}
+.fleet-overview .hero {
+  min-height: clamp(240px, 23vw, 350px);
+  background: #141d2a; box-shadow: none;
+}
+.fleet-overview .hero::before {
+  background: linear-gradient(90deg, #060f1ee6, #09132388 36%, transparent 68%),
+              var(--garage) 65% 58% / cover;
+}
+.hero-command .hero-content { z-index: 1; }
+.hero-command .hero-content::before, .gate-art::before {
+  content: ""; position: absolute; inset: 0 0 auto auto; width: min(58%, 620px);
+  aspect-ratio: 3; background: url("/art/noel/fir.webp") right top / contain no-repeat;
+  pointer-events: none;
+}
+.hero-command::after, .gate-art::after {
+  content: ""; display: block; position: absolute; inset: -180px 0 0;
+  width: auto; height: auto; border: 0; pointer-events: none;
+  background:
+    radial-gradient(circle at 23px 12px,#fff9 1.1px,transparent 1.8px),
+    radial-gradient(circle at 124px 113px,#fff8 .9px,transparent 1.5px),
+    radial-gradient(circle at 71px 63px,#fff6 1.4px,transparent 2.4px),
+    radial-gradient(circle at 8px 84px,#fff9 .6px,transparent 1px),
+    radial-gradient(circle at 157px 37px,#fffc .6px,transparent 1px),
+    radial-gradient(circle at 54px 143px,#fff8 .8px,transparent 1.4px);
+  background-size: 180px 180px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hero-command::after, .gate-art::after { animation: snow 11s linear infinite; }
+}
+@keyframes snow { to { transform: translateY(180px); } }
+.hero h1, .studio-header h1 { letter-spacing: -.045em; text-shadow: 0 2px 12px #020906ab; }
+.hero p { color: #f0eee3; max-width: 410px; text-wrap: balance; }
+.hero-actions .hero-link { border-color: #d3b88a88; background: #0e1c1dda; }
+.hero-network { --hero-art: url("/art/noel/network.webp"); }
+.hero-fleet { --hero-art: url("/art/noel/create.webp"); }
+.hero-routes { --hero-art: url("/art/noel/settings.webp"); }
+.manual-content .hero, .fleet-empty.has-device { --hero-art: url("/art/noel/phone.webp"); }
+.hero:not(.hero-command)::before, .studio-header, .fleet-empty.has-device {
+  background: linear-gradient(90deg,#081919 5%,#081919ee 34%,#08191900 82%),
+              var(--hero-art) right 48% / min(85%, 680px) auto no-repeat #081919;
+}
+.fleet-empty.has-device { background-size: auto, min(85%,540px) auto; }
+.studio-view { --studio-border: var(--stroke); --studio-surface: var(--panel); }
+.studio-header {
+  --hero-art: url("/art/noel/studio.webp");
+  display: grid; grid-template-columns: minmax(0,1fr); align-content: center;
+  min-height: 184px; gap: 14px;
+}
+.studio-project-actions {
+  width: fit-content; max-width: 100%; background: #0e1c1dd9; border: 1px solid var(--gold-line); border-radius: 13px; padding: 9px;
+}
+@media (min-width: 741px) {
+  .studio-project-actions select { width: auto; min-width: 180px; }
+}
+.studio-bubble { background: var(--raised); border-color: var(--stroke); }
+.studio-bubble.is-user { background: var(--active); border-color: #6b3b40; }
+.studio-messages, .studio-card textarea { background: var(--field); }
+
+/* Светлая полоса со статистикой и тёмные карточки. */
+.fleet-summary {
+  background: linear-gradient(115deg, #fff4e2, #f1e2c9 62%, #e7d0ac);
+  border-top: 1px solid #ffdfaa;
+}
+.fleet-summary .stat:hover, .fleet-summary .stat.on { background: #244b3a17; }
+.fleet-summary .stat strong { font-family: Golos, system-ui, sans-serif; }
+.fleet-summary .stat-good { --stat-tone: #116141; }
+.fleet-summary .stat-bad { --stat-tone: #9a2030; }
+.card, .bot, .studio-card, .studio-empty, .node, .sheet-wrap, .bulkbar, #vpn-stats .stat {
+  background: var(--glass); border-color: var(--gold-line);
+}
+.bot.picked { background: var(--active); border-color: var(--accent); }
+.bot-avatar {
+  background: linear-gradient(140deg, #79273a, #431d29); border-color: #bd8f59;
+  color: #ffdfab; border-radius: 12px;
+}
+.bot-meta { background: #0c1919a6; border-color: var(--stroke); }
+.bot-meta span + span { border-color: var(--stroke); }
+.level-track { background: linear-gradient(to right, var(--accent) var(--level-progress), #40534d var(--level-progress)); }
+.bot-acts .btn-stop { background: #48212a; border-color: #80414a; color: #ffc4bc; }
+.bot-acts .btn:not([data-act=toggle]) { color: var(--dim); }
+.bot-acts .btn.on { background: var(--active); }
+.bot-top .pin { order: 2; }
+.bot-grid:not(.compact) .bot-top::after {
+  content: ""; order: 1; flex: 0 0 44px; height: 46px; pointer-events: none;
+  background: var(--ornament, var(--ball)) center / contain no-repeat;
+}
+.bot:nth-child(4n+2), .settings-grid > :nth-child(4n+2), #vpn-stats .stat:last-child { --ornament: var(--gift); }
+.bot:nth-child(4n+3), .settings-grid > :nth-child(4n+3), #vpn-stats .stat-good { --ornament: var(--tree); }
+.bot:nth-child(4n), .settings-grid > :first-child { --ornament: var(--wreath); }
+#vpn-stats .stat::after {
+  width: clamp(26px,8vw,46px); height: clamp(26px,8vw,46px);
+  background: var(--ornament, var(--ball)) center / contain no-repeat;
+}
+.section-top h2::after, .settings-grid h2::before, .studio-card-head h2::before,
+.studio-empty h2::before, .manual-grid h2::before, .sheet-head h3::before {
+  content: ""; display: inline-block; vertical-align: middle; width: 1.5em; height: 1.5em;
+  margin: -.25em .32em -.15em 0; background: var(--ornament, var(--tree)) center / contain no-repeat;
+}
+.section-top h2::after { margin-inline: .33em 0; --ornament: var(--gift); }
+.sheet-head h3::before { --ornament: var(--wreath); }
+
+@media (max-width: 1000px) {
+  .bot-grid:not(.compact) { grid-template-columns: minmax(0,1fr); }
+}
+@media (min-width: 741px) and (max-width: 900px) {
+  .rail-link { padding-inline: 8px; gap: 6px; }
+}
+@media (min-width: 540px) and (max-width: 850px) {
+  .account-tools { grid-template-columns: minmax(0,1fr) 145px auto 44px; }
+}
+@media (max-width: 740px) {
+  .hero p { max-width: min(58vw, 310px); }
+  :root { --garage: url("/art/noel/garage-small.webp"); }
+  .view, .manual-content { padding-top: 20px; }
+  .fleet-overview .hero { min-height: clamp(210px, 55vw, 300px); padding: 15px; }
+  .fleet-overview .hero::before {
+    background: linear-gradient(0deg,#070e19fa, #0b111d85 38%, transparent 76%),
+                var(--garage) 68% 45% / cover;
+  }
+  .hero-command .hero-content::before, .gate-art::before { width: 73%; }
+  .fleet-overview .hero h1 { font-size: clamp(30px,8.5vw,47px); }
+  .hero-actions .btn { padding-inline: 12px; }
+  .hero-compact { min-height: 174px; }
+  .hero-compact h1 { font-size: clamp(27px,7.3vw,42px); }
+  .hero:not(.hero-command)::before, .studio-header, .fleet-empty.has-device {
+    background-image: linear-gradient(90deg, #081919 1%, #081919df 34%, transparent 92%), var(--hero-art);
+    background-size: auto, auto 120%;
+  }
+  .studio-header { min-height: 195px; align-content: end; padding-top: 35px; }
+  .studio-project-actions { gap: 6px; padding: 7px; }
+  .studio-project-actions select { flex: 1 1 140px; max-width: 100%; }
+  .studio-model { color: #eae8de; }
+  .dock-btn { font-size: clamp(10px,2.85vw,12px); }
+}
+@media (max-width: 539px) {
+  .bot-meta span { padding-inline: 6px; }
+  .bot-meta .num { font: 650 13px/1.5 Golos, sans-serif; font-variant-numeric: tabular-nums; }
+  #create-form .two { grid-template-columns: minmax(0,1fr); }
+}
+@media (max-width: 359px) {
+  .mobile-brand::after { display: none; }
+  .hero-actions .btn { padding-inline: 8px; font-size: 12px; }
+  .bot-grid:not(.compact) .bot-top::after { flex-basis: 31px; }
+  .fleet-summary .stat { padding-inline: 4px; }
+  .fleet-summary .stat span { font-size: 9px; }
+  .section-top h2::after { width: 1.2em; }
+  .hero p { max-width: 64vw; }
+}

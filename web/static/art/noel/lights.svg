@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="216" height="32" viewBox="0 0 216 32">
+  <defs>
+    <radialGradient id="warm">
+      <stop stop-color="#fffadf"/>
+      <stop offset=".18" stop-color="#ffdc8a"/>
+      <stop offset=".38" stop-color="#ffad44" stop-opacity=".38"/>
+      <stop offset="1" stop-color="#ffa44a" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="red">
+      <stop stop-color="#ffb597"/>
+      <stop offset=".2" stop-color="#ff4c3f"/>
+      <stop offset=".45" stop-color="#ff2e16" stop-opacity=".32"/>
+      <stop offset="1" stop-color="#ff3119" stop-opacity="0"/>
+    </radialGradient>
+    <g id="bulb">
+      <path d="M0 -4v3" stroke="#ad8b54" stroke-width="2.7"/>
+      <circle r="10.5" fill="url(#warm)"/>
+      <ellipse rx="1.45" ry="2.2" fill="#fffae5"/>
+    </g>
+    <g id="berry">
+      <path d="M0 -4v3" stroke="#ad8b54" stroke-width="2.7"/>
+      <circle r="10" fill="url(#red)"/>
+      <ellipse rx="1.5" ry="2.2" fill="#ff9984"/>
+    </g>
+  </defs>
+  <path d="M0 13c40 9 73 9 108 0s68-9 108 0" fill="none" stroke="#c49e60" stroke-width=".85"/>
+  <use href="#bulb" x="12" y="19"/>
+  <use href="#berry" x="36" y="22"/>
+  <use href="#bulb" x="60" y="23"/>
+  <use href="#bulb" x="84" y="21"/>
+  <use href="#berry" x="108" y="16"/>
+  <use href="#bulb" x="132" y="11"/>
+  <use href="#bulb" x="156" y="10"/>
+  <use href="#berry" x="180" y="10"/>
+  <use href="#bulb" x="204" y="14"/>
+</svg>
