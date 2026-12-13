@@ -6,7 +6,9 @@
 
 Записи:
   data_tutorial_ad.json      — 11.12, вход и нажатие кнопки всплывашки;
-  data_tutorial_dialogs.json — 06.11, диалоги обучения и цели квестов.
+  data_tutorial_dialogs.json — 06.11, диалоги обучения и цели квестов;
+  data_tutorial_skip.json    — 13.12, полный скип обучения: кинематик,
+                               всплывашка, пункт меню, второй кинематик.
 """
 
 from __future__ import annotations
@@ -172,6 +174,115 @@ class ReplayTests(unittest.TestCase):
         task._skip_retry_loop()
         self.assertEqual(len(bot.api.json), before,
                          "после подтверждения сервера повторы продолжаются")
+
+
+class SkipFromTheNewCapture(unittest.TestCase):
+    """13.12, 19:25 — скип обучения, снятый с живого клиента целиком.
+
+    Кадры dir=up в фикстуре — это то, что отправил живой клиент. Значит
+    есть с чем сверяться посимвольно, а не «примерно так».
+
+    Пункт меню уходит через 0.50 с после гашения всплывашки (66.82 ->
+    67.32). В старой записи 10.12 на том же месте 5.42 с — человек читал
+    меню. Бот ждал 1.2-2.0 с, то есть заведомо медленнее живого клиента.
+    """
+
+    def _task(self):
+        bot = FakeBot()
+        task = AdBroadcastTask(bot)
+        task.running = True
+        task._later = lambda delay, fn, note="": fn()
+        task._stop_event = mock.Mock(wait=lambda timeout=None: False)
+        # CHAIN_GAP и SKIP_MIN_GAP оставляем боевые: цель и всплывашка
+        # приходят одним пакетом, и без дедупа уходит два скипа подряд.
+        return bot, task
+
+    @staticmethod
+    def feed(task, frames):
+        for frame in frames:
+            if frame["dir"] != "dn":
+                continue
+            iid, data = frame["iid"], frame["data"]
+            if iid == 63 and data.get("o") == 1:
+                buttons = [
+                    {"index": index, "text": str(button.get("bn", "")),
+                     "type": button.get("bt"), "key": button.get("bk")}
+                    for index, button in enumerate(data.get("b") or [])
+                    if isinstance(button, dict)
+                ]
+                task.on_npc_dialog(data.get("n", ""), data.get("d", ""),
+                                   data.get("m"), buttons)
+                continue
+            task.on_receive_json(iid, data)
+
+    def test_we_send_exactly_what_the_client_sent(self):
+        """Интерфейс, тело и порядок — один в один с записью."""
+        frames = load("data_tutorial_skip.json")
+        reference = [(f["iid"], f["data"]) for f in frames if f["dir"] == "up"]
+        self.assertEqual(len(reference), 4, f"эталон изменился: {reference}")
+
+        bot, task = self._task()
+        self.feed(task, frames)
+        self.assertEqual(bot.api.json, reference)
+
+    def test_the_menu_item_follows_the_notice_without_a_human_pause(self):
+        frames = load("data_tutorial_skip.json")
+        gap = _gap(frames, ("up", 13), ("up", 10))
+        self.assertAlmostEqual(gap, 0.50, places=2)
+        low, high = AdBroadcastTask.MENU_OPEN_DELAY
+        self.assertLessEqual(low, gap, "нижняя граница паузы больше эталона")
+        self.assertGreaterEqual(high, gap, "верхняя граница паузы меньше эталона")
+
+    def test_the_notice_dismiss_fits_the_capture(self):
+        frames = load("data_tutorial_skip.json")
+        gap = _gap(frames, ("dn", 13), ("up", 13))
+        self.assertAlmostEqual(gap, 3.30, places=2)
+        low, high = AdBroadcastTask.NOTICE_PRESS_DELAY
+        self.assertLessEqual(low, gap)
+        self.assertGreaterEqual(high, gap)
+
+    def test_the_server_clears_the_goal_right_after_the_skip(self):
+        """Через 2.53 с сервер снимает цель — признак, что скип прошёл."""
+        frames = load("data_tutorial_skip.json")
+        gap = _gap(frames, ("up", 10), ("dn", 39, "c"))
+        self.assertAlmostEqual(gap, 2.53, places=2)
+
+    def test_cinematic_close_fits_the_capture(self):
+        low, high = AdBroadcastTask.CINEMATIC_DELAY
+        self.assertLessEqual(low, 2.11)
+        self.assertGreaterEqual(high, 3.00)
+
+    def test_two_triggers_produce_one_skip(self):
+        """Цель и всплывашка приходят вместе — скип всё равно один."""
+        bot, task = self._task()
+        frames = load("data_tutorial_skip.json")
+        self.feed(task, frames)
+        menu = [p for iid, p in bot.api.json if iid == 10]
+        self.assertEqual(len(menu), 1, f"скип ушёл {len(menu)} раза: {menu}")
+
+
+def _gap(frames, first, second):
+    """Расстояние между двумя кадрами фикстуры.
+
+    Ключ — (направление, интерфейс) плюс необязательный признак, потому
+    что один интерфейс встречается несколько раз за проход.
+    """
+    def find(spec):
+        dir_, iid = spec[0], spec[1]
+        want_final = spec[2] if len(spec) > 2 else None
+        for frame in frames:
+            if frame["dir"] != dir_ or frame["iid"] != iid:
+                continue
+            if want_final is None:
+                return frame["t"]
+            # Третий элемент — поле, которое должно быть в теле. Так
+            # различаются «цель поставлена» и «цель снята»: у второй "c".
+            if want_final in frame["data"]:
+                return frame["t"]
+        raise AssertionError(f"кадра {spec} нет в фикстуре")
+
+    return find(second) - find(first)
+
 
 
 if __name__ == "__main__":
