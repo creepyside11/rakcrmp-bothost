@@ -1013,7 +1013,11 @@ class SlavaQuest:
         b = data.get("b", 0)
         self.log(f"уведомление t={notif_type}: {text[:90]!r} (s={s}, b={b})")
 
-        if _has(text, ("пропустить", "поездк", "дорог")):
+        # «Хочешь пропустить поездку?» — единственное окно, которое эталон
+        # ПОДТВЕРЖДАЕТ (t=0), а не гасит (t=1). Условие составное намеренно:
+        # одного «дорог» мало, оно ловит «слишком дорого» в ларьке, и бот
+        # подтверждал бы покупку вместо пропуска поездки.
+        if "пропустить" in text.lower() and _has(text, ("поездк", "дорог")):
             self._skip_trip(data)
             return True
 
@@ -1502,6 +1506,11 @@ class SlavaQuest:
 
         def _send():
             time.sleep(random.uniform(*NOTICE_CONFIRM))
+            # За две секунды до отправки задачу могли остановить. Тогда
+            # ответ улетал в уже снятый квест и путал следующую стадию.
+            if not self.running:
+                self.log("пропуск поездки отменён: квест остановлен")
+                return
             api = self.bot.api
             try:
                 fn = getattr(api, "send_notification_response", None)

@@ -523,6 +523,7 @@ class BuilderPathTests(unittest.TestCase):
 
     def test_skip_trip_uses_builder(self):
         bot, q = make()
+        q.running = True
         q._skip_trip({"t": 1, "s": 7})
         self.assertTrue(self._wait(lambda: bot.api.builders))
         # t — это действие (0 = подтвердить), b — кнопка из уведомления.
@@ -530,9 +531,35 @@ class BuilderPathTests(unittest.TestCase):
 
     def test_skip_trip_uses_server_button(self):
         bot, q = make()
+        q.running = True
         q._skip_trip({"t": 0, "s": 71, "b": 0})
         self.assertTrue(self._wait(lambda: bot.api.builders))
         self.assertEqual(bot.api.builders[0], ("notif", 13, 0, 71, 0))
+
+    def test_skip_trip_is_dropped_when_the_quest_is_stopped(self):
+        # Две секунды паузы — задача успевает остановиться, и ответ
+        # улетал бы в уже снятый квест.
+        import time
+
+        bot, q = make()
+        q.running = False
+        q._skip_trip({"t": 0, "s": 71, "b": 0})
+        time.sleep(2.6)
+        self.assertEqual(bot.api.builders, [])
+
+    def test_an_expensive_shop_line_is_not_a_skip(self):
+        # «дорог» ловилось и в «слишком дорого»: бот подтверждал бы
+        # покупку вместо пропуска поездки. Тост при этом всё равно
+        # гасится, поэтому смотрим именно на подтверждение (t=0).
+        import time
+
+        bot, q = make()
+        q.running = True
+        q.on_notification(
+            {"o": 1, "t": 5, "i": "Это слишком дорого", "s": 5, "b": 0})
+        time.sleep(2.6)
+        confirmed = [b for b in bot.api.builders if b[0] == "notif" and b[2] == 0]
+        self.assertEqual(confirmed, [])
 
     def test_fallback_without_builders(self):
         # delattr на экземпляре для метода класса падает — подменяем
@@ -551,6 +578,71 @@ class BuilderPathTests(unittest.TestCase):
         q._reply_npc(5, "Дядя Слава")
         self.assertTrue(self._wait(lambda: sent))
         self.assertEqual(sent[0], (63, {"bk": 5}))
+
+
+class SkipTripMatchesTheReference(unittest.TestCase):
+    """Пропуск поездки: пакет сверен с эталоном 06.11 посимвольно.
+
+    В записи (PCAPdroid_06_нояб._13_26_52, TAGANROG) окно приходит так:
+
+        713.63 сервер -> клиент
+        {"o":1,"t":5,"i":"Хочешь пропустить поездку?","d":10,"s":71,"k":"Да","b":0}
+
+        715.66 клиент -> сервер
+        {"b":0,"c":13,"s":71,"t":0}
+
+    Это единственное окно, которое клиент ПОДТВЕРЖДАЕТ (t=0), а не гасит
+    (t=1): он возвращает тот же s, что прислал сервер, и t=0 вместо 1.
+    Ровно тот же приём, что с разделом событий в планшете: вернуть серверу
+    его собственный идентификатор.
+    """
+
+    REFERENCE_WINDOW = {
+        "o": 1, "t": 5, "i": "Хочешь пропустить поездку?",
+        "d": 10, "s": 71, "k": "Да", "b": 0,
+    }
+    REFERENCE_ANSWER = {"b": 0, "c": 13, "s": 71, "t": 0}
+
+    def test_the_answer_body_matches_the_capture(self):
+        import json
+
+        from samp.packets import PacketBuilder
+
+        packet = PacketBuilder.interface_notification_response(13, 0, 71, 0)
+        body = json.loads(packet[7:].decode("utf-8"))
+        self.assertEqual(body, self.REFERENCE_ANSWER)
+
+    def test_the_window_is_recognised_as_a_skip(self):
+        bot, q = make()
+        q.running = True
+        self.assertTrue(q.on_notification(dict(self.REFERENCE_WINDOW)))
+
+    def test_the_skip_echoes_the_server_id(self):
+        bot, q = make()
+        q.running = True
+        q.on_notification(dict(self.REFERENCE_WINDOW))
+        self.assertTrue(self._wait(lambda: bot.api.builders))
+        # 13 — интерфейс, 0 — подтвердить, 71 — s из окна, 0 — кнопка.
+        self.assertEqual(bot.api.builders[0], ("notif", 13, 0, 71, 0))
+
+    def test_a_plain_toast_is_acknowledged_not_confirmed(self):
+        # Всё остальное клиент гасит: t=1, s как пришло.
+        bot, q = make()
+        q.running = True
+        q.on_notification(
+            {"o": 1, "t": 5, "i": "Вы получили Бокситы", "d": 10,
+             "s": 22, "k": ">>", "b": 0})
+        # Тост гасится через send_json, а не через builder подтверждения.
+        self.assertTrue(self._wait(lambda: bot.api.json))
+        self.assertEqual(bot.api.json[0], (13, {"c": 13, "t": 1, "s": 22, "b": 0}))
+
+    def _wait(self, flag, limit=400):
+        import time
+        for _ in range(limit):
+            if flag():
+                return True
+            time.sleep(0.02)
+        return False
 
 
 class ButtonPickTests(unittest.TestCase):
