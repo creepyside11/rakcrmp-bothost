@@ -1725,6 +1725,11 @@ function wire() {
 
   for (const button of $$('.dock-btn')) button.onclick = () => showView(button.dataset.view);
   for (const button of $$('[data-open-view]')) button.onclick = () => showView(button.dataset.openView);
+  $('#show-updates').onclick = () => {
+    const sheet = openSheet('История обновлений');
+    sheet.append($('#update-history').content.cloneNode(true));
+    $('#sheet-wrap').scrollTop = 0;
+  };
   $('#btn-refresh').onclick = async event => {
     const button = event.currentTarget;
     button.disabled = true;

@@ -1,4 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="216" height="32" viewBox="0 0 216 32">
+<svg id="twinkle" xmlns="http://www.w3.org/2000/svg" width="216" height="32" viewBox="0 0 216 32">
+  <style>
+    :target use { animation: sparkle 3.6s ease-in-out infinite; }
+    :target use:nth-of-type(3n+1) { animation-delay: -1.2s; }
+    :target use:nth-of-type(3n+2) { animation-delay: -2.4s; }
+    @keyframes sparkle {
+      0%, 100% { opacity: .38; }
+      45%, 60% { opacity: 1; }
+    }
+  </style>
   <defs>
     <radialGradient id="warm">
       <stop stop-color="#fffadf"/>
@@ -14,13 +23,13 @@
     </radialGradient>
     <g id="bulb">
       <path d="M0 -4v3" stroke="#ad8b54" stroke-width="2.7"/>
-      <circle r="10.5" fill="url(#warm)"/>
-      <ellipse rx="1.45" ry="2.2" fill="#fffae5"/>
+      <circle r="12" fill="url(#warm)"/>
+      <ellipse rx="1.8" ry="2.6" fill="#fffae5"/>
     </g>
     <g id="berry">
       <path d="M0 -4v3" stroke="#ad8b54" stroke-width="2.7"/>
-      <circle r="10" fill="url(#red)"/>
-      <ellipse rx="1.5" ry="2.2" fill="#ff9984"/>
+      <circle r="11" fill="url(#red)"/>
+      <ellipse rx="1.8" ry="2.6" fill="#ff9984"/>
     </g>
   </defs>
   <path d="M0 13c40 9 73 9 108 0s68-9 108 0" fill="none" stroke="#c49e60" stroke-width=".85"/>

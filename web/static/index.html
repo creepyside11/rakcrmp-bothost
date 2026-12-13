@@ -10,9 +10,9 @@
   <link rel="stylesheet" href="/style.css?v=gather-2">
   <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
   <link rel="stylesheet" href="/lua-studio.css?v=1">
-  <link rel="stylesheet" href="/noel.css?v=1">
+  <link rel="stylesheet" href="/noel.css?v=2">
   <script src="/lua-studio.js?v=1" defer></script>
-  <script src="/app.js?v=noel-1" defer></script>
+  <script src="/app.js?v=noel-2" defer></script>
 </head>
 <body>
   <svg width="0" height="0" aria-hidden="true" style="position:absolute">
@@ -26,7 +26,7 @@
     <article class="gate-card">
       <div class="gate-art" aria-hidden="true"></div>
       <div class="gate-content">
-        <img class="brand-mark" src="/art/rakcrmp.webp" alt="" width="44" height="44">
+        <span class="festive-logo" aria-hidden="true"><img class="brand-mark" src="/art/rakcrmp.webp" alt="" width="44" height="44"></span>
         <h1>RakCRMP</h1>
         <p id="gate-sub" class="gate-sub" role="status">Проверяю вход…</p>
         <button id="gate-telegram" type="button" class="btn btn-solid btn-block" hidden>Войти через Telegram</button>
@@ -47,7 +47,7 @@
   <div id="app" class="app" hidden>
     <aside class="rail">
       <button class="brand" type="button" data-open-view="accounts" aria-label="RakCRMP — аккаунты">
-        <img class="brand-mark" src="/art/rakcrmp.webp" alt="" width="44" height="44">
+        <span class="festive-logo" aria-hidden="true"><img class="brand-mark" src="/art/rakcrmp.webp" alt="" width="44" height="44"></span>
         <strong>RakCRMP</strong>
       </button>
       <nav class="rail-nav" aria-label="Разделы">
@@ -61,7 +61,7 @@
     </aside>
 
     <header class="bar">
-      <button type="button" class="mobile-brand" data-open-view="accounts"><img class="brand-mark" src="/art/rakcrmp.webp" alt="" width="44" height="44"><strong>RakCRMP</strong></button>
+      <button type="button" class="mobile-brand" data-open-view="accounts"><span class="festive-logo" aria-hidden="true"><img class="brand-mark" src="/art/rakcrmp.webp" alt="" width="44" height="44"></span><strong>RakCRMP</strong></button>
       <span class="bar-section" id="bar-section">Аккаунты</span>
       <div class="bar-r">
         <span class="live" id="live"><i></i><em>Проверка связи</em></span>
@@ -259,7 +259,15 @@
 
       <section class="view" data-view="more" aria-labelledby="settings-title" hidden>
         <div class="hero hero-routes hero-compact">
-          <div class="hero-content"><h1 id="settings-title">Настройки</h1></div>
+          <div class="hero-content">
+            <h1 id="settings-title">Настройки</h1>
+            <button type="button" class="btn hero-link" id="show-updates" aria-haspopup="dialog">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 4v5h5M3 9a9 9 0 1 1 0 6M12 7v5l3 2"/>
+              </svg>
+              История обновлений
+            </button>
+          </div>
         </div>
         <div class="settings-grid">
           <div class="card form">
@@ -346,6 +354,50 @@
       <button class="dock-btn" data-view="more"><svg class="nav-glyph" aria-hidden="true"><use href="#nav-settings"/></svg>Настройки</button>
     </nav>
   </div>
+
+  <template id="update-history">
+    <div class="updates">
+      <details open>
+        <summary><time datetime="2026-12-13">13 декабря 2026</time>Новогодняя тема</summary>
+        <ul>
+          <li>В каждом разделе появился зимний баннер. На логотипе теперь шапка, а на карточках и кнопках — снег.</li>
+          <li>Гирлянда плавно мерцает. Если на устройстве включено уменьшение движения, огни и снег остаются неподвижными.</li>
+          <li>В настройках появилась история обновлений мини-апки.</li>
+          <li>Для «Ледяных мостов» можно задать задержки и посмотреть расстояние и время в пути.</li>
+        </ul>
+      </details>
+      <details>
+        <summary><time datetime="2026-12-12">12 декабря</time>Второй маршрут сбора</summary>
+        <ul><li>В списке задач появился маршрут из 12 точек. В карточке аккаунта видно, какой маршрут выбран.</li></ul>
+      </details>
+      <details>
+        <summary><time datetime="2026-12-11">11 декабря</time>Прогресс сбора</summary>
+        <ul><li>Карточка аккаунта показывает текущую точку маршрута, виды собранных предметов и их количество.</li></ul>
+      </details>
+      <details>
+        <summary><time datetime="2026-12-10">10 декабря</time>Координаты и подписки</summary>
+        <ul>
+          <li>В карточке аккаунта появились координаты персонажа.</li>
+          <li>Удалить подписку теперь можно прямо в разделе «Прокси».</li>
+        </ul>
+      </details>
+      <details>
+        <summary><time datetime="2026-12-07">7 декабря</time>Студия Lua</summary>
+        <ul>
+          <li>В мини-апке можно создать проект, обсудить код с ИИ, прикрепить файлы и вернуться к сохранённой версии.</li>
+          <li>Появилась отдельная задача для проверки уровня и статистики аккаунта.</li>
+        </ul>
+      </details>
+      <details>
+        <summary><time datetime="2026-12-06">6 декабря</time>Статусы аккаунтов на прокси</summary>
+        <ul><li>Рядом с каждым узлом видно, сколько аккаунтов в сети и сколько отключено.</li></ul>
+      </details>
+      <details>
+        <summary><time datetime="2026-12-05">5 декабря</time>Журнал аккаунта</summary>
+        <ul><li>Кнопка «Логи» открывает события выбранного аккаунта прямо в панели.</li></ul>
+      </details>
+    </div>
+  </template>
 
   <dialog class="sheet-wrap" id="sheet-wrap" aria-labelledby="sheet-title"><div class="sheet" id="sheet"></div></dialog>
   <div class="toasts" id="toasts" role="status" aria-live="polite"></div>

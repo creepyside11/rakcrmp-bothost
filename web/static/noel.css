@@ -32,8 +32,18 @@ body, .gate {
 .bar, .rail { background: #101e1c; border-color: var(--gold-line); }
 .bar::after {
   content: ""; position: absolute; inset: auto 0 -15px; height: 32px;
-  pointer-events: none; background: url("/art/noel/lights.svg") center repeat-x;
+  pointer-events: none; background: url("/art/noel/lights.svg?v=2") center repeat-x;
 }
+.festive-logo { position: relative; display: inline-flex; flex: none; justify-self: start; }
+.festive-logo::after {
+  content: ""; position: absolute; pointer-events: none;
+  width: 96%; aspect-ratio: 72 / 56; top: -30%; left: -24%;
+  background: url("/art/noel/hat.svg") center / contain no-repeat;
+  filter: drop-shadow(0 1px 1px #0007);
+}
+.gate-content .festive-logo { margin-top: -22px; }
+.gate-content .brand-mark { margin-top: 0; }
+.bar .festive-logo::after { top: -23%; }
 .mobile-brand::after {
   content: ""; width: 30px; height: 34px;
   background: var(--tree) center / contain no-repeat;
@@ -108,6 +118,7 @@ body, .gate {
   background-size: 180px 180px;
 }
 @media (prefers-reduced-motion: no-preference) {
+  .bar::after { background-image: url("/art/noel/lights.svg?v=2#twinkle"); }
   .hero-command::after, .gate-art::after { animation: snow 11s linear infinite; }
 }
 @keyframes snow { to { transform: translateY(180px); } }
@@ -229,3 +240,56 @@ body, .gate {
   .section-top h2::after { width: 1.2em; }
   .hero p { max-width: 64vw; }
 }
+
+/* Снег не меняет размеры карточек и область нажатия кнопок. */
+.bot-grid:not(.compact) .bot, .card, .studio-card, .studio-empty,
+.hero .btn-solid, #show-updates, .form > .btn-solid, .gate-content > .btn-solid {
+  position: relative;
+}
+.bot-grid:not(.compact) .bot::before, .card::before, .studio-card::before, .studio-empty::before,
+.hero .btn-solid::after, #show-updates::after, .form > .btn-solid::after, .gate-content > .btn-solid::after {
+  content: ""; position: absolute; pointer-events: none;
+  top: -9px; left: 3px; width: min(45%, 145px); height: 15px;
+  background: url("/art/noel/snow-cap.svg") left center / 100% 100% no-repeat;
+}
+.bot:nth-child(even)::before, .settings-grid > :nth-child(even)::before {
+  left: auto; right: 3px; transform: scaleX(-1);
+}
+.hero .btn-solid::after, #show-updates::after, .form > .btn-solid::after, .gate-content > .btn-solid::after {
+  top: -7px; width: min(52%, 97px); height: 11px;
+}
+#show-updates { background: #101e1cea; border-color: #b28b53; }
+#show-updates svg { color: var(--accent); }
+#show-updates:hover:not(:disabled) { background: var(--raised); }
+.hero-routes .hero-content { gap: 20px; }
+
+/* История обновлений */
+.sheet:has(.updates) { padding-top: 0; }
+.sheet:has(.updates) .sheet-head {
+  position: sticky; top: 0; z-index: 1; padding-block: 14px 10px;
+  background: var(--panel); align-items: center;
+}
+.sheet:has(.updates) .sheet-head h3 { margin: 0; font-size: clamp(17px,5vw,21px); }
+.updates { padding-left: 9px; }
+.updates details { position: relative; border-left: 1px solid #827253; padding-left: 21px; }
+.updates details:last-child { border-color: transparent; }
+.updates details::before {
+  content: ""; pointer-events: none; position: absolute; top: 3px; left: -5px;
+  width: 9px; height: 9px; border-radius: 50%; background: #be965e;
+  box-shadow: 0 0 0 4px var(--panel);
+}
+.updates details[open]::before { background: #ffda86; box-shadow: 0 0 0 4px #695938, 0 0 14px #fbc86e; }
+.updates summary {
+  list-style: none; position: relative; cursor: pointer; min-height: 60px;
+  padding: 0 26px 19px 0; font-weight: 650; font-size: 16px; line-height: 1.25;
+}
+.updates summary::-webkit-details-marker { display: none; }
+.updates summary::after {
+  content: ""; position: absolute; right: 6px; top: 14px; width: 9px; height: 9px;
+  border: solid var(--dim); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
+}
+.updates details[open] summary::after { transform: rotate(225deg); border-color: var(--accent); }
+.updates time { display: block; font-size: 12px; font-weight: 500; color: var(--accent); margin-bottom: 5px; }
+.updates ul { margin: 0; padding: 0 6px 21px 16px; color: var(--dim); font-size: 14px; }
+.updates li::marker { color: var(--accent); }
+.updates li + li { margin-top: 7px; }
