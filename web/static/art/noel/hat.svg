@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="72" height="56" viewBox="0 0 72 56" fill="none">
+  <defs>
+    <linearGradient id="velvet" x1="20" y1="6" x2="46" y2="36" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ff8573"/><stop offset=".23" stop-color="#f33c42"/>
+      <stop offset=".65" stop-color="#bf1634"/><stop offset="1" stop-color="#750d28"/>
+    </linearGradient>
+    <linearGradient id="fur" x1=".5" y1=".24" x2=".5" y2="1">
+      <stop stop-color="#fffef2"/><stop offset=".6" stop-color="#f3f5ff"/><stop offset="1" stop-color="#adc3de"/>
+    </linearGradient>
+  </defs>
+  <path d="M7 32Q8 5 24 6Q41 2 58 33L16 43L19 19Z" fill="url(#velvet)" stroke="#870c28" stroke-width="1.5"/>
+  <path d="M16 38Q21 27 26 12Q18 19 14 29Z" fill="#760c25"/>
+  <path d="M13 18Q21 1 36 11" stroke="#ff9e7d" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M17 37Q16 32 23 30Q24 24 35 23Q44 18 51 20Q61 17 64 24Q70 29 65 34Q64 37 56 36Q43 37 33 43Q29 48 22 46Q16 47 17 37Z" fill="url(#fur)" stroke="#ecf3ff"/>
+  <circle cx="9.5" cy="33" r="8.5" fill="url(#fur)"/>
+  <path d="M38 10L39.5 14L44 15L40 16.5L39 21L37 17L33 16L37 14Z" fill="#ffda91"/>
+</svg>
