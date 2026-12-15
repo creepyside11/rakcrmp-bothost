@@ -1,4 +1,4 @@
-"""Реестр игровых проектов: Black Russia, Arizona RP и Online RP.
+"""Реестр игровых проектов: Black Russia, Arizona RP, Online RP и Prime Russia (test).
 
 Зачем отдельный модуль. Раньше «Black Russia» была не настройкой, а
 константой, размазанной по коду: список серверов брался с
@@ -261,6 +261,29 @@ DEFAULT_PROJECTS: dict[str, dict] = {
         "handshake": "raknet",
         "note": "5 игровых серверов. Вход через RakCRMP пока не подтверждён.",
     },
+    "pr": {
+        "title": "Prime Russia (test)",
+        "short": "PR",
+        # Списка серверов у тестового проекта нет: один адрес, его дал
+        # владелец. Порт тоже его — 1729, а не 5125/7777.
+        "servers_api": [],
+        "servers_static": [
+            {"id": 1, "name": "TEST", "ip": "80.242.59.112", "port": 1729},
+        ],
+        # Имена вида "PRIME RUSSIA | TEST" режутся до "TEST", как у BR и RP.
+        "name_prefixes": ["PRIME RUSSIA | ", "PRIME RUSSIA|", "PRIME RUSSIA "],
+        "nickname_max": 20,
+        # Домена проекта не знаем, поэтому Host для pre-ping равен адресу
+        # сервера, а не выдуманному <имя>.primerussia.<что-то>.
+        "http_host_suffix": "",
+        "rpc_profile": "",
+        # Сборка та же, что у Black Russia (CRMP с пакетом b"BR"): боты,
+        # задачи и разбор пакетов работают один в один, отдельного кода
+        # проекту не нужно. Хендшейк подтвердится на живом сервере — на
+        # 16.12 он не ответил ни на b"BR", ни на 0x05.
+        "handshake": "br",
+        "note": "тестовый сервер 80.242.59.112:1729, все боты как у Black Russia",
+    },
 }
 
 # Как человек может назвать проект в команде. Ключи — то, что он напишет.
@@ -288,6 +311,15 @@ ALIASES: dict[str, str] = {
     "online-rp": "onlinerp",
     "orp": "onlinerp",
     "онлайн рп": "onlinerp",
+    "pr": "pr",
+    "prime": "pr",
+    "prime russia": "pr",
+    "prime-russia": "pr",
+    "prime russia (test)": "pr",
+    "prime russia test": "pr",
+    "прайм": "pr",
+    "прайм раша": "pr",
+    "прайм раша тест": "pr",
 }
 
 _lock = threading.RLock()

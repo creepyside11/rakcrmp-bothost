@@ -55,6 +55,29 @@ class RegistryTests(unittest.TestCase):
         self.assertNotEqual(br.accounts_path, arz.accounts_path)
         self.assertNotEqual(br.servers_cache_path, arz.servers_cache_path)
 
+    def test_prime_russia_is_a_full_copy_of_black_russia(self):
+        pr = projects_mod.get_project("Prime Russia (test)")
+        self.assertEqual(pr.key, "pr")
+        self.assertEqual(pr.title, "Prime Russia (test)")
+        # Тот же вход и те же id, что у BR: отдельного кода проекту не надо.
+        self.assertEqual(pr.handshake, "br")
+        self.assertEqual(pr.rpc_profile, "")
+        self.assertEqual(os.path.basename(pr.accounts_path), "accounts_pr.json")
+        self.assertEqual(os.path.basename(pr.servers_cache_path),
+                         ".servers_cache_pr.json")
+        self.assertNotEqual(pr.accounts_path,
+                            projects_mod.get_project("br").accounts_path)
+        self.assertFalse(pr.servers_api)
+        self.assertEqual(
+            [(s["name"], s["ip"], s["port"]) for s in pr.servers_static],
+            [("TEST", "80.242.59.112", 1729)],
+        )
+        self.assertEqual(projects_mod.resolve_key("прайм"), "pr")
+        self.assertEqual(projects_mod.resolve_key("prime russia"), "pr")
+        menu = {item["key"]: item for item in projects_mod.describe()}
+        self.assertIn("pr", menu)
+        self.assertTrue(menu["pr"]["has_servers"])
+
     def test_online_rp_is_available_with_existing_project_config(self):
         with open(self._file, "w", encoding="utf-8") as fh:
             json.dump({"active": "arz", "projects": {"arz": {"title": "Arizona"}}}, fh)
@@ -297,6 +320,18 @@ class IsolationTests(unittest.TestCase):
         text = str(br_servers._not_configured_error(project))
         self.assertIn("projects.json", text)
         self.assertIn("Arizona", text)
+
+    def test_prime_russia_server_list_works_without_an_api(self):
+        with mock.patch.object(br_servers, "_load_disk_cache", return_value=None):
+            with mock.patch.object(br_servers, "_fetch_one") as fetch:
+                servers = br_servers.get_servers("pr")
+                self.assertEqual(
+                    [(s["id"], s["name"], s["ip"], s["port"]) for s in servers],
+                    [(1, "TEST", "80.242.59.112", 1729)],
+                )
+                self.assertEqual(br_servers.find_server("1", "pr")["name"], "TEST")
+                self.assertEqual(br_servers.find_server("test", "pr")["port"], 1729)
+                fetch.assert_not_called()
 
     def test_online_rp_list_and_lookup_work_without_an_api(self):
         with mock.patch.object(br_servers, "_load_disk_cache", return_value=None):
