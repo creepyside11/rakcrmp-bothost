@@ -10,6 +10,21 @@ from .constants import (
 )
 
 
+def _decode_game_text(raw: bytes) -> str:
+    """Строка из пакета: UTF-8, а если не сложилось — cp1251.
+
+    Клиент Black Russia пишет кириллицу в UTF-8. Раньше здесь был cp1251, и
+    «Дилер выдал карту» приходило как «Р”РёР»РµСЂ выдал карту». Сборки с
+    настоящей однобайтовой кириллицей остаются рабочими: для них utf-8 не
+    складывается, и берётся cp1251.
+    """
+    if not raw:
+        return ""
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode("cp1251", errors="ignore")
+
 
 class RPCParser:
 
@@ -729,6 +744,24 @@ class RPCParser:
 
     @staticmethod
     def show_text_draw(bs: BitStream) -> dict | None:
+        """Разобрать show_text_draw (418).
+
+        В Black Russia между последним поворотом и зумом идёт лишнее поле
+        u16, которого нет в SA-MP-формате. Без него текст уезжает на два
+        байта: длина читается как 0xFFFF, и текстовое поле приходит пустым —
+        так терялись и карты казино («gui:cardsas» — туз пик), и надписи
+        капчи. Какая раскладка перед нами, видно по остатку: верная
+        дочитывает пакет ровно до нуля бит.
+        """
+        start = bs.bitpos
+        result = RPCParser._show_text_draw(bs, extra_field=True)
+        if result is not None and bs.remaining_bits == 0:
+            return result
+        bs.bitpos = start
+        return RPCParser._show_text_draw(bs, extra_field=False)
+
+    @staticmethod
+    def _show_text_draw(bs: BitStream, extra_field: bool) -> dict | None:
         try:
             wTextDrawID = bs.read_uint16()
             flags = bs.read_uint8()
@@ -749,11 +782,14 @@ class RPCParser:
             fRotX = bs.read_float() if bs.remaining_bits >= 32 else 0.0
             fRotY = bs.read_float() if bs.remaining_bits >= 32 else 0.0
             fRotZ = bs.read_float() if bs.remaining_bits >= 32 else 0.0
+            # Лишнее поле Black Russia. В SA-MP-формате его нет, поэтому
+            # раскладка разбирается вторым проходом без него.
+            wExtra = bs.read_uint16() if extra_field and bs.remaining_bits >= 16 else 0
             fZoom = bs.read_float() if bs.remaining_bits >= 32 else 1.0
             wColor1 = bs.read_uint16() if bs.remaining_bits >= 16 else 0
             wColor2 = bs.read_uint16() if bs.remaining_bits >= 16 else 0
             szTextLen = bs.read_uint16() if bs.remaining_bits >= 16 else 0
-            szText = bs.read_string(szTextLen, "cp1251", errors="ignore") if szTextLen > 0 and bs.remaining_bits >= (szTextLen * 8) else ""
+            szText = _decode_game_text(bs.read_bytes(szTextLen)) if szTextLen > 0 and bs.remaining_bits >= (szTextLen * 8) else ""
 
             return {
                 "textdraw_id": wTextDrawID,
@@ -775,6 +811,7 @@ class RPCParser:
                 "rot_x": fRotX,
                 "rot_y": fRotY,
                 "rot_z": fRotZ,
+                "extra": wExtra,
                 "zoom": fZoom,
                 "color1": wColor1,
                 "color2": wColor2,
@@ -787,7 +824,7 @@ class RPCParser:
     def text_draw_set_string(bs: BitStream) -> dict | None:
         wTextDrawID = bs.read_uint16()
         textLength = bs.read_uint16()
-        text = bs.read_string(textLength, "cp1251", errors="ignore") if textLength > 0 else ""
+        text = _decode_game_text(bs.read_bytes(textLength)) if textLength > 0 else ""
 
         return {
             "textdraw_id": wTextDrawID,
