@@ -3,22 +3,22 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#101e1c">
-  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="color-scheme" content="light">
   <title>Ручное управление · RakCRMP</title>
-  <link rel="icon" href="/logo.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/style.css?v=neonav-5">
-  <link rel="stylesheet" href="/manual.css?v=neonav-5">
-  <link rel="stylesheet" href="/noel.css?v=2">
+  <link rel="icon" href="/logo.svg?v=rak-1" type="image/svg+xml">
+  <link rel="preload" href="/brand/inter-tight.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/style.css?v=rak-1">
+  <link rel="stylesheet" href="/manual.css?v=rak-1">
   <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
-  <script src="/manual.js?v=neonav-5" defer></script>
+  <script src="/manual.js?v=rak-1" defer></script>
 </head>
 <body>
   <div id="gate" class="gate">
     <article class="gate-card">
       <div class="gate-art" aria-hidden="true"></div>
       <div class="gate-content">
-        <span class="festive-logo" aria-hidden="true"><img class="brand-mark" src="/art/rakcrmp.webp" alt="" width="44" height="44"></span>
+        <div class="brand"><img class="brand-mark" src="/brand/mark.svg" width="40" height="37" alt=""><img class="wordmark" src="/brand/wordmark.svg" width="145" height="23" alt="RakCRMP"></div>
         <h1>Ручное управление</h1>
         <p id="manual-gate-hint" class="gate-sub" role="status">Проверяю вход…</p>
         <form id="login" class="form" hidden>
@@ -34,17 +34,23 @@
 
   <div id="app" class="manual-app" hidden>
     <header class="bar manual-bar">
-      <a class="brand" href="/" aria-label="Вернуться к аккаунтам"><span class="festive-logo" aria-hidden="true"><img class="brand-mark" src="/art/rakcrmp.webp" alt="" width="44" height="44"></span><strong>Аккаунты</strong></a>
-      <div class="bar-r">
-        <span class="live"><i></i><em id="bridge">Проверка связи</em></span>
-        <button type="button" class="icon" id="refresh" aria-label="Обновить аккаунты" title="Обновить аккаунты">↻</button>
-        <button type="button" class="btn" id="logout">Выйти</button>
+      <div class="bar-inner">
+        <a class="brand" href="/" aria-label="Вернуться к аккаунтам"><img class="brand-mark" src="/brand/mark.svg" width="40" height="37" alt=""><img class="wordmark" src="/brand/wordmark.svg" width="145" height="23" alt="RakCRMP"></a>
+        <div class="bar-r">
+          <span class="live"><i></i><em id="bridge">Проверка связи</em></span>
+          <button type="button" class="icon" id="refresh" aria-label="Обновить аккаунты" title="Обновить аккаунты"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v6h-6m6 0a8.4 8.4 0 1 0-2 6"/></svg></button>
+          <button type="button" class="btn" id="logout">Выйти</button>
+        </div>
       </div>
     </header>
 
     <main class="manual-content">
-      <div class="hero hero-routes hero-compact">
+      <div class="hero hero-manual hero-compact">
+        <div class="tile-art" aria-hidden="true">
+          <svg class="nav-glyph" viewBox="0 0 24 24"><path d="m5 5 7 7-7 7m9-1h6"/></svg>
+        </div>
         <div class="hero-content">
+          <a class="back" href="/">← К аккаунтам</a>
           <h1>Ручное управление</h1>
         </div>
       </div>

@@ -155,6 +155,11 @@ $('add').onsubmit=async e=>{e.preventDefault();try{const b=await api('add',{serv
 
 async function restoreSession() {
   const telegram = window.Telegram?.WebApp;
+  if (telegram?.initData) {
+    try { telegram.setHeaderColor?.('#ffffff'); } catch {}
+    try { telegram.setBackgroundColor?.('#f6f7f9'); } catch {}
+    try { telegram.setBottomBarColor?.('#ffffff'); } catch {}
+  }
   try {
     const session = await api('session');
     if (session.authed) return enter();
@@ -166,8 +171,8 @@ async function restoreSession() {
     }
     $('login').hidden = !session.password_login;
     $('manual-gate-hint').textContent = session.password_login
-      ? 'Вход в панель управления.'
-      : 'Открой панель кнопкой «Открыть панель» в Telegram-боте.';
+      ? 'Введите данные для входа.'
+      : 'Откройте Telegram-бота и нажмите «Открыть панель».';
   } catch (error) {
     $('manual-gate-hint').textContent = 'Для входа открой RakCRMP из Telegram.';
     $('login-error').textContent = error.message;

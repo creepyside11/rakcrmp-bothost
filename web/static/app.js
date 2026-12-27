@@ -207,7 +207,7 @@ async function showGate({ resume = false, message = '' } = {}) {
   setSelectMode(false);
   resetFilters();
   setLive('offline');
-  $('#gate-sub').textContent = 'Открой панель кнопкой «Открыть панель» в Telegram-боте.';
+  $('#gate-sub').textContent = 'Откройте Telegram-бота и нажмите «Открыть панель».';
   $('#gate-telegram').hidden = !TG?.initData;
   $('#login-form').hidden = true;
   $('#key-form').hidden = true;
@@ -222,7 +222,7 @@ async function showGate({ resume = false, message = '' } = {}) {
     $('#login-form').hidden = !session.password_login;
     $('#key-form').hidden = !session.key_login;
     if (session.password_login || session.key_login) {
-      $('#gate-sub').textContent = 'Вход в панель управления.';
+      $('#gate-sub').textContent = 'Введите данные для входа.';
     }
   } catch (error) {
     if (!message) showGateError(error.message);
@@ -272,6 +272,8 @@ async function boot() {
     TG.ready();
     TG.expand();
     try { TG.setHeaderColor(document.querySelector('meta[name=theme-color]').content); } catch {}
+    try { TG.setBackgroundColor?.('#f6f7f9'); } catch {}
+    try { TG.setBottomBarColor?.('#ffffff'); } catch {}
     return doTelegram();
   }
   return showGate({ resume: true });
@@ -302,6 +304,7 @@ function renderWho() {
   $('#m-tg').textContent = user?.username ? '@' + user.username : (S.authMethod || '—');
   const project = projectTitle();
   $('#m-project').textContent = project;
+  $('#account-project').textContent = project === '—' ? 'Панель управления' : project;
   $('#m-servers').textContent = String((S.config?.servers || []).length);
 }
 
@@ -664,7 +667,6 @@ function renderBots() {
     card.className = 'bot' + (picked ? ' picked' : '');
     card.dataset.botId = id;
     card.dataset.kind = kind;
-    card.style.setProperty('--avatar-hue', String((Number(bot.id) * 47 + 13) % 360));
     const coords = bot.position?.length === 3
       ? bot.position.map(value => Number(value).toFixed(1)).join(' / ')
       : '';
@@ -690,7 +692,7 @@ function renderBots() {
       const routeTag = gather.route === 'gather2' ? ' #2' : '';
       const tail = [where, phase].filter(Boolean).join(' · ');
       const body = parts.length ? parts.join(' · ') : 'пока ничего';
-      gatherLine = `<div class="bot-gather" title="Собрано за прогон">📦${routeTag} ${body}${total ? ` · всего ${total}` : ''}${tail ? ` · ${tail}` : ''}</div>`;
+      gatherLine = `<div class="bot-gather" title="Собрано за прогон"><svg class="nav-glyph" aria-hidden="true"><use href="#box"/></svg>${routeTag} ${body}${total ? ` · всего ${total}` : ''}${tail ? ` · ${tail}` : ''}</div>`;
     }
     const title = `<span class="bot-name">${esc(nick)}</span>
       <span class="bot-srv">${esc(bot.server || 'Сервер не задан')} <span class="bot-id">· #${esc(id)}</span></span>`;
@@ -709,7 +711,7 @@ function renderBots() {
         <span class="status ${kind}" title="${esc(bot.status)}"><i class="dot ${kind}"></i>${STATUS_LABELS[kind]}</span>
         ${note ? `<span class="bot-line" title="${esc(note)}">${esc(note)}</span>` : ''}
       </div>
-      ${coords ? `<div class="bot-coords" title="Текущие координаты">🧭 ${esc(coords)}</div>` : ''}
+      ${coords ? `<div class="bot-coords" title="Текущие координаты"><svg class="nav-glyph" aria-hidden="true"><use href="#position"/></svg> ${esc(coords)}</div>` : ''}
       ${gatherLine}
       <div class="bot-meta">
         <span class="level-cell">Уровень<b class="num">${esc(bot.level_num ?? '—')}${bot.exp_percent != null ? ' · ' + esc(bot.exp_percent) + '%' : ''}</b>${hasProgress ? '<i class="level-track" aria-hidden="true"></i>' : ''}</span>
@@ -1156,7 +1158,7 @@ function setSelectMode(active) {
   const button = $('#btn-select');
   button.classList.toggle('on', active);
   button.setAttribute('aria-pressed', String(active));
-  button.textContent = active ? 'Готово' : 'Выбрать';
+  $('span', button).textContent = active ? 'Готово' : 'Выбрать';
   renderBots();
   renderBulk();
 }
@@ -1752,7 +1754,8 @@ function wire() {
     button.type = 'button';
     button.className = 'stat ' + style;
     button.dataset.stat = filter;
-    button.innerHTML = `<strong>—</strong><span>${label}</span>`;
+    button.innerHTML = `<svg class="nav-glyph" aria-hidden="true"><use href="#stat-${filter}"/></svg>
+      <strong>—</strong><span>${label}</span>`;
     button.onclick = () => applyFilter(filter);
     $('#stat-row').appendChild(button);
   }
@@ -1793,6 +1796,9 @@ function wire() {
   const setCompact = enabled => {
     $('#bots').classList.toggle('compact', enabled);
     compact.setAttribute('aria-pressed', String(enabled));
+    $('span', compact).textContent = enabled ? 'Плиткой' : 'Списком';
+    $('use', compact).setAttribute('href', enabled ? '#nav-fleet' : '#nav-list');
+    compact.title = enabled ? 'Показать карточки' : 'Компактный список';
   };
   try { setCompact(localStorage.getItem('rakcrmp:compact') === '1'); } catch {}
   compact.onclick = () => {

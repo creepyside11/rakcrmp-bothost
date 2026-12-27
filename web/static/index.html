@@ -3,16 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#101e1c">
-  <meta name="color-scheme" content="dark">
-  <title>RakCRMP</title>
-  <link rel="icon" href="/art/rakcrmp.webp" type="image/webp">
-  <link rel="stylesheet" href="/style.css?v=gather-2">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="color-scheme" content="light">
+  <title>Панель управления · RakCRMP</title>
+  <link rel="icon" href="/logo.svg?v=rak-1" type="image/svg+xml">
+  <link rel="preload" href="/brand/inter-tight.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/style.css?v=rak-1">
   <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
-  <link rel="stylesheet" href="/lua-studio.css?v=1">
-  <link rel="stylesheet" href="/noel.css?v=2">
-  <script src="/lua-studio.js?v=1" defer></script>
-  <script src="/app.js?v=noel-2" defer></script>
+  <link rel="stylesheet" href="/lua-studio.css?v=rak-1">
+  <script src="/lua-studio.js?v=rak-1" defer></script>
+  <script src="/app.js?v=rak-1" defer></script>
 </head>
 <body>
   <svg width="0" height="0" aria-hidden="true" style="position:absolute">
@@ -21,13 +21,22 @@
     <symbol id="nav-add" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="5"/><path d="M7.5 12h9M12 7.5v9"/></symbol>
     <symbol id="nav-lua" viewBox="0 0 24 24"><path d="m6.5 7-5 5 5 5m11-10 5 5-5 5M14 4l-4 16"/></symbol>
     <symbol id="nav-settings" viewBox="0 0 24 24"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></symbol>
+    <symbol id="nav-console" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/></symbol>
+    <symbol id="nav-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.5M3 12h.5M3 18h.5"/></symbol>
+    <symbol id="nav-check" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="5"/><path d="m7.5 12 3 3 6-6"/></symbol>
+    <symbol id="stat-all" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1m0-15a3.5 3.5 0 0 1 0 6.5m2 3a5 5 0 0 1 4 5"/></symbol>
+    <symbol id="stat-online" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="m8 12 3 3 5.5-6"/></symbol>
+    <symbol id="stat-connecting" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M12 6.5V12l4 2"/></symbol>
+    <symbol id="stat-issues" viewBox="0 0 24 24"><path d="m10.3 4.5-8 13.4A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3.1l-8-13.4a2 2 0 0 0-3.4 0ZM12 10v4m0 3v.1"/></symbol>
+    <symbol id="position" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/><circle cx="12" cy="12" r="1"/></symbol>
+    <symbol id="box" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10m-4.5-17L16 9.5"/></symbol>
   </svg>
   <div id="gate" class="gate">
     <article class="gate-card">
       <div class="gate-art" aria-hidden="true"></div>
       <div class="gate-content">
-        <span class="festive-logo" aria-hidden="true"><img class="brand-mark" src="/art/rakcrmp.webp" alt="" width="44" height="44"></span>
-        <h1>RakCRMP</h1>
+        <div class="brand"><img class="brand-mark" src="/brand/mark.svg" width="40" height="37" alt=""><img class="wordmark" src="/brand/wordmark.svg" width="145" height="23" alt="RakCRMP"></div>
+        <h1>Вход в панель</h1>
         <p id="gate-sub" class="gate-sub" role="status">Проверяю вход…</p>
         <button id="gate-telegram" type="button" class="btn btn-solid btn-block" hidden>Войти через Telegram</button>
         <form id="login-form" class="form" hidden>
@@ -45,28 +54,22 @@
   </div>
 
   <div id="app" class="app" hidden>
-    <aside class="rail">
-      <button class="brand" type="button" data-open-view="accounts" aria-label="RakCRMP — аккаунты">
-        <span class="festive-logo" aria-hidden="true"><img class="brand-mark" src="/art/rakcrmp.webp" alt="" width="44" height="44"></span>
-        <strong>RakCRMP</strong>
-      </button>
-      <nav class="rail-nav" aria-label="Разделы">
-        <button class="dock-btn on" data-view="accounts" aria-current="page"><svg class="nav-glyph" aria-hidden="true"><use href="#nav-fleet"/></svg>Аккаунты</button>
-        <button class="dock-btn" data-view="proxy"><svg class="nav-glyph" aria-hidden="true"><use href="#nav-network"/></svg>Прокси</button>
-        <button class="dock-btn" data-view="create"><svg class="nav-glyph" aria-hidden="true"><use href="#nav-add"/></svg>Добавить</button>
-        <button class="dock-btn" data-view="lua"><svg class="nav-glyph" aria-hidden="true"><use href="#nav-lua"/></svg>Lua</button>
-        <button class="dock-btn" data-view="more"><svg class="nav-glyph" aria-hidden="true"><use href="#nav-settings"/></svg>Настройки</button>
-      </nav>
-      <a class="rail-link" href="/manual.html"><span class="nav-glyph glyph-console" aria-hidden="true"></span>Ручной режим <span aria-hidden="true">›</span></a>
-    </aside>
-
     <header class="bar">
-      <button type="button" class="mobile-brand" data-open-view="accounts"><span class="festive-logo" aria-hidden="true"><img class="brand-mark" src="/art/rakcrmp.webp" alt="" width="44" height="44"></span><strong>RakCRMP</strong></button>
-      <span class="bar-section" id="bar-section">Аккаунты</span>
-      <div class="bar-r">
-        <span class="live" id="live"><i></i><em>Проверка связи</em></span>
-        <span class="who" id="who"></span>
-        <button type="button" class="icon" id="btn-refresh" title="Обновить данные" aria-label="Обновить данные">↻</button>
+      <div class="bar-inner">
+        <button type="button" class="brand" data-open-view="accounts" aria-label="RakCRMP — аккаунты"><img class="brand-mark" src="/brand/mark.svg" width="40" height="37" alt=""><img class="wordmark" src="/brand/wordmark.svg" width="145" height="23" alt="RakCRMP"></button>
+        <nav class="dock" aria-label="Разделы">
+          <button class="dock-btn on" data-view="accounts" aria-current="page"><svg class="nav-glyph" aria-hidden="true"><use href="#nav-fleet"/></svg>Аккаунты</button>
+          <button class="dock-btn" data-view="proxy"><svg class="nav-glyph" aria-hidden="true"><use href="#nav-network"/></svg>Прокси</button>
+          <button class="dock-btn" data-view="create"><svg class="nav-glyph" aria-hidden="true"><use href="#nav-add"/></svg>Добавить</button>
+          <button class="dock-btn" data-view="lua"><svg class="nav-glyph" aria-hidden="true"><use href="#nav-lua"/></svg>Lua</button>
+          <button class="dock-btn" data-view="more"><svg class="nav-glyph" aria-hidden="true"><use href="#nav-settings"/></svg>Настройки</button>
+        </nav>
+        <span class="sr-only" id="bar-section" aria-live="polite">Аккаунты</span>
+        <div class="bar-r">
+          <span class="live" id="live"><i></i><em>Проверка связи</em></span>
+          <span class="who" id="who"></span>
+          <button type="button" class="icon" id="btn-refresh" title="Обновить данные" aria-label="Обновить данные"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v6h-6m6 0a8.4 8.4 0 1 0-2 6"/></svg></button>
+        </div>
       </div>
     </header>
 
@@ -75,18 +78,18 @@
         <div class="fleet-overview">
           <div class="hero hero-command">
             <div class="hero-content">
-
+              <span class="eyebrow" id="account-project">Панель управления</span>
               <h1 id="accounts-title">Мои аккаунты</h1>
               <div class="hero-actions">
                 <button type="button" class="btn btn-solid" data-open-view="create"><span aria-hidden="true">＋</span> Добавить аккаунт</button>
-                <a class="btn hero-link" href="/manual.html"><span class="nav-glyph glyph-console" aria-hidden="true"></span>Вручную</a>
+                <a class="btn hero-link" href="/manual.html"><svg class="nav-glyph" aria-hidden="true"><use href="#nav-console"/></svg>Вручную</a>
               </div>
             </div>
           </div>
           <section class="fleet-summary" aria-labelledby="summary-title">
             <div class="summary-head">
-              <h2 id="summary-title">Статусы аккаунтов</h2>
-              <time id="last-update" title="Последнее обновление данных">—</time>
+              <h2 id="summary-title">Статусы</h2>
+              <span>Обновлено <time id="last-update" title="Последнее обновление данных">—</time></span>
             </div>
             <div class="stat-row" id="stat-row"></div>
           </section>
@@ -94,14 +97,14 @@
 
         <div class="list-controls">
           <div class="section-top">
-            <div><h2>Список</h2><p id="bots-count" class="muted" aria-live="polite"></p></div>
-            <div class="list-mode"><button type="button" class="btn" id="compact-mode" aria-pressed="false" title="Компактный список">Списком</button>
-              <button type="button" class="btn" id="btn-select" aria-pressed="false">Выбрать</button></div>
+            <div class="results"><h2>Список</h2><p id="bots-count" class="muted" aria-live="polite"></p></div>
+            <div class="list-mode"><button type="button" class="btn" id="compact-mode" aria-pressed="false" title="Компактный список"><svg class="nav-glyph" aria-hidden="true"><use href="#nav-list"/></svg><span>Списком</span></button>
+              <button type="button" class="btn" id="btn-select" aria-pressed="false"><svg class="nav-glyph" aria-hidden="true"><use href="#nav-check"/></svg><span>Выбрать</span></button></div>
           </div>
           <div class="list-tools account-tools">
             <label class="search-wrap"><span class="search-mark" aria-hidden="true"></span><input id="q" type="search" aria-label="Поиск аккаунтов по нику, серверу и задаче" placeholder="Найти аккаунт" autocomplete="off"></label>
             <label class="server-quick"><select id="server-filter" aria-label="Сервер аккаунтов"><option value="">Все серверы</option></select></label>
-            <button type="button" class="btn filter-toggle" id="filter-toggle" aria-expanded="false" aria-controls="account-filters"><span class="nav-glyph glyph-settings" aria-hidden="true"></span> Фильтры <span id="filter-count" class="filter-count" hidden></span></button>
+            <button type="button" class="btn filter-toggle" id="filter-toggle" aria-expanded="false" aria-controls="account-filters"><svg class="nav-glyph" aria-hidden="true"><use href="#nav-settings"/></svg> Фильтры <span id="filter-count" class="filter-count" hidden></span></button>
             <button type="button" class="icon pin" id="only-favorites" aria-pressed="false" aria-label="Только избранные" title="Только избранные">☆</button>
           </div>
           <div id="account-filters" class="account-filters" hidden>
@@ -129,6 +132,7 @@
         </div>
         <div id="bots" class="list bot-grid"></div>
         <div class="empty fleet-empty" id="bots-empty" hidden>
+          <div class="tile-art" aria-hidden="true"><svg class="nav-glyph"><use href="#nav-fleet"/></svg></div>
           <div class="empty-content">
             <h3 id="bots-empty-title"></h3>
             <p id="bots-empty-text"></p>
@@ -139,6 +143,7 @@
 
       <section class="view" data-view="proxy" aria-labelledby="proxy-title" hidden>
         <div class="hero hero-network hero-compact">
+          <div class="tile-art" aria-hidden="true"><svg class="nav-glyph"><use href="#nav-network"/></svg></div>
           <div class="hero-content">
             <h1 id="proxy-title">Прокси и VPN</h1>
             <p>Статус узлов и управление подписками.</p>
@@ -158,16 +163,17 @@
             <button type="button" class="chip" id="vpn-usable" aria-pressed="false">Только рабочие</button>
           </div>
         </div>
-        <p id="vpn-account-snapshot" class="hint vpn-account-snapshot" hidden>Статусы аккаунтов на момент последнего обновления.</p>
+        <p id="vpn-account-snapshot" class="hint vpn-account-snapshot" hidden>Статусы на момент последнего обновления.</p>
         <div id="nodes" class="list"></div>
         <div class="pager" id="vpn-pager"></div>
       </section>
 
       <section class="view" data-view="create" aria-labelledby="create-title" hidden>
         <div class="hero hero-fleet hero-compact">
+          <div class="tile-art" aria-hidden="true"><svg class="nav-glyph"><use href="#nav-add"/></svg></div>
           <div class="hero-content">
             <h1 id="create-title">Новые аккаунты</h1>
-            <p>Выбери сервер, задачу и способ подключения.</p>
+            <p>Выберите сервер, задачу и способ подключения.</p>
           </div>
         </div>
         <form class="card form edit-form" id="create-form">
@@ -213,8 +219,9 @@
           <button type="button" class="btn btn-sm" id="studio-reload" hidden>Обновить проект</button>
         </div>
         <div class="studio-empty" id="studio-empty" hidden>
-          <h2>Создай проект Lua</h2>
-          <p>Попроси агента написать скрипт или вставь свой код и приложи материалы для доработки.</p>
+          <div class="tile-art" aria-hidden="true"><svg class="nav-glyph"><use href="#nav-lua"/></svg></div>
+          <h2>Первый проект Lua</h2>
+          <p>Опишите задачу агенту или вставьте свой код и приложите файлы для доработки.</p>
           <button type="button" class="btn btn-solid" id="studio-first">Создать проект</button>
         </div>
         <div class="studio-grid" id="studio-workspace" hidden>
@@ -259,6 +266,7 @@
 
       <section class="view" data-view="more" aria-labelledby="settings-title" hidden>
         <div class="hero hero-routes hero-compact">
+          <div class="tile-art" aria-hidden="true"><svg class="nav-glyph"><use href="#nav-settings"/></svg></div>
           <div class="hero-content">
             <h1 id="settings-title">Настройки</h1>
             <button type="button" class="btn hero-link" id="show-updates" aria-haspopup="dialog">
@@ -345,19 +353,19 @@
       </div>
       <button type="button" class="icon" id="bulk-x" aria-label="Завершить выбор" title="Завершить выбор">×</button>
     </div>
-
-    <nav class="dock" aria-label="Разделы">
-      <button class="dock-btn on" data-view="accounts" aria-current="page"><svg class="nav-glyph" aria-hidden="true"><use href="#nav-fleet"/></svg>Аккаунты</button>
-      <button class="dock-btn" data-view="proxy"><svg class="nav-glyph" aria-hidden="true"><use href="#nav-network"/></svg>Прокси</button>
-      <button class="dock-btn" data-view="create"><svg class="nav-glyph" aria-hidden="true"><use href="#nav-add"/></svg>Добавить</button>
-      <button class="dock-btn" data-view="lua"><svg class="nav-glyph" aria-hidden="true"><use href="#nav-lua"/></svg>Lua</button>
-      <button class="dock-btn" data-view="more"><svg class="nav-glyph" aria-hidden="true"><use href="#nav-settings"/></svg>Настройки</button>
-    </nav>
   </div>
 
   <template id="update-history">
     <div class="updates">
       <details open>
+        <summary><time datetime="2026-12-28">28 декабря 2026</time>Новый интерфейс RakCRMP</summary>
+        <ul>
+          <li>На компьютере разделы теперь в верхней панели, на телефоне — в нижнем меню.</li>
+          <li>Нажмите на счётчик статуса, чтобы отфильтровать аккаунты. В режиме «Списком» на экране помещается больше записей.</li>
+          <li>Обновили вход, карточки аккаунтов, студию Lua и ручное управление.</li>
+        </ul>
+      </details>
+      <details>
         <summary><time datetime="2026-12-13">13 декабря 2026</time>Новогодняя тема</summary>
         <ul>
           <li>В каждом разделе появился зимний баннер. На логотипе теперь шапка, а на карточках и кнопках — снег.</li>
