@@ -7,12 +7,12 @@ let sessionToken = null;
 const strip=s=>String(s??'').replace(/\{[0-9a-fA-F]{6}\}/g,'');
 function toast(msg){$('toast').textContent=msg;$('toast').classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>$('toast').classList.remove('show'),3500)}
 async function api(path,data,signal){const opt={signal,credentials:'same-origin',headers:{}};if(sessionToken)opt.headers['X-Rak-Token']=sessionToken;if(data!==undefined){opt.method='POST';opt.headers['Content-Type']='application/json';opt.body=JSON.stringify(data)}const r=await fetch('/api/'+path,opt);let body;try{body=await r.json()}catch{throw Error('Неверный ответ панели')}if(!r.ok)throw Error(body.error||'Ошибка панели');return body.result??body}
-const serverPicker = makeServerPicker(signal => api('online', undefined, signal));
-const setManualServers = serverPicker.bind($('server'), {manual: true});
+const picker = makePanelPicker(signal => api('online', undefined, signal));
+const setManualServers = picker.bind($('server'), {manual: true});
 let serverProject;
 document.querySelector('.manual-add').addEventListener('toggle', event => {
   if (!event.currentTarget.open) return;
-  serverPicker.load();
+  picker.load();
   const project = serverProject;
   api('config').then(config => {
     if (project === serverProject && !$('server').value) setManualServers(config.servers || []);
@@ -23,22 +23,23 @@ async function loadAccounts() {
   const state = await api('state');
   if (state.project?.key !== serverProject) {
     serverProject = state.project?.key;
-    serverPicker.reset();
+    picker.reset();
   }
   $('bridge').textContent = state.live ? 'Мост подключён' : 'Мост не отвечает';
   $('bridge').closest('.live').classList.toggle('dead', !state.live);
-  const select = $('account');
-  const accounts = (state.bots || []).map(bot => new Option(
-    `${bot.nickname || 'Аккаунт'} · ${bot.server || '—'} · #${bot.id}`, String(bot.id)
-  ));
-  let wanted = select.value;
+  const account = $('account');
+  const accounts = (state.bots || []).map(bot => ({
+    label: `${bot.nickname || 'Аккаунт'} · ${shortServerName(bot.server) || '—'} · #${bot.id}`,
+    value: String(bot.id),
+  }));
+  let wanted = account.value;
   if (accountLink && state.project?.key) {
     if (accountLink.get('project') === state.project.key) wanted = accountLink.get('account') || wanted;
     accountLink = null;
   }
-  select.replaceChildren(new Option('Выбери аккаунт', ''), ...accounts);
-  if (accounts.some(option => option.value === wanted)) select.value = wanted;
-  if (select.value !== active) select.dispatchEvent(new Event('change'));
+  if (accounts.length) accounts.unshift({label: 'Выберите аккаунт', value: ''});
+  picker.setChoices(account, accounts, wanted);
+  if (account.value !== active) account.dispatchEvent(new Event('change'));
 }
 
 function updateControls() {
@@ -65,7 +66,80 @@ async function answer(data) {
     if (selected === selection) poll();
   }
 }
-function renderWindow(w){if((w?.token||'')===windowToken)return;windowToken=w?.token||'';$('open-window').hidden=!w;const host=$('window');host.replaceChildren();if(!w){const empty=node('div',undefined,'window-empty');empty.append(node('b','Ожидание события'),node('p','Когда сервер откроет поддерживаемое окно, оно появится здесь.'));host.append(empty);return}const card=node('div',undefined,'window-card');card.append(node('h3',strip(w.title||(w.type==='spawn'?'Выбор спавна':'Диалог'))));if(w.text)card.append(node('div',strip(w.text),'window-text'));const actions=node('div',undefined,'window-actions');if(w.type==='spawn'){for(const choice of w.options||[]){let b=node('button',`Спавн ${choice}`);b.onclick=()=>answer({choice});actions.append(b)}}else if(w.type==='npc'){for(const option of w.buttons||[]){let b=node('button',strip(option.text)||`Вариант ${option.key}`);b.onclick=()=>answer({choice:option.key});actions.append(b)}}else if(w.type==='dialog'){const label=node('label','Номер пункта (с нуля)');const item=node('input');item.type='number';item.min='0';item.value='0';label.append(item);card.append(label);const textLabel=node('label','Текст ответа, если нужен');const input=node('input');input.autocomplete='off';textLabel.append(input);card.append(textLabel);for(const [labelText,response] of [[w.button1||'Ответить',1],[w.button2||'Закрыть',0]]){let b=node('button',strip(labelText));b.onclick=()=>answer({response,item:Number(item.value),text:input.value});actions.append(b)}}card.append(actions);host.append(card)}
+function windowPicker(title) {
+  const button = node('button', title, 'server-trigger choice-trigger');
+  button.type = 'button';
+  button.dataset.choice = title;
+  button.setAttribute('aria-controls', 'server-menu');
+  button.setAttribute('aria-expanded', 'false');
+  button.setAttribute('aria-haspopup', 'dialog');
+  return button;
+}
+
+function renderWindow(w) {
+  if ((w?.token || '') === windowToken) return;
+  windowToken = w?.token || '';
+  $('open-window').hidden = !w;
+  const host = $('window');
+  picker.dismissWithin(host);
+  host.replaceChildren();
+  if (!w) {
+    const empty = node('div', undefined, 'window-empty');
+    empty.append(node('b', 'Ожидание события'), node('p', 'Когда сервер откроет поддерживаемое окно, оно появится здесь.'));
+    host.append(empty);
+    return;
+  }
+  const card = node('div', undefined, 'window-card');
+  const title = strip(w.title || (w.type === 'spawn' ? 'Выбор спавна' : 'Диалог'));
+  card.append(node('h3', title));
+  if (w.text) card.append(node('div', strip(w.text), 'window-text'));
+  if (w.type === 'spawn' || w.type === 'npc') {
+    const items = w.type === 'spawn'
+      ? (w.options || []).map(value => ({value, label: 'Спавн ' + value}))
+      : (w.buttons || []).map(item => ({value: item.key, label: strip(item.text) || 'Вариант ' + item.key}));
+    const button = windowPicker(items.length ? 'Выберите вариант' : 'Нет вариантов');
+    button.disabled = !items.length;
+    button.onclick = async () => {
+      const current = selection;
+      const choice = await picker.pick(title, items, {source: button});
+      if (choice !== null && current === selection && windowToken === w.token) answer({choice});
+    };
+    card.append(button);
+  } else if (w.type === 'dialog') {
+    // List dialogs use zero-based row IDs. In tab lists with headers, the first row is a heading.
+    const rows = [2, 4, 5].includes(w.style) ? strip(w.text).split(/\r?\n/).slice(w.style === 5 ? 1 : 0) : [];
+    let item;
+    if (rows.some(row => row.trim())) {
+      item = windowPicker('Выберите пункт');
+      const options = rows.map((row, value) => ({value, label: value + ' · ' + row.replace(/\t/g, ' · ')}));
+      if (!rows.at(-1).trim()) options.pop();
+      picker.setChoices(item, options);
+      card.append(item);
+    } else {
+      const label = node('label', 'Номер пункта (с нуля)');
+      item = node('input');
+      item.type = 'number';
+      item.min = '0';
+      item.value = '0';
+      label.append(item);
+      card.append(label);
+    }
+    const textLabel = node('label', 'Текст ответа, если нужен');
+    const input = node('input');
+    input.autocomplete = 'off';
+    textLabel.append(input);
+    card.append(textLabel);
+    const actions = node('div', undefined, 'window-actions');
+    for (const [label, response] of [[w.button1 || 'Ответить', 1], [w.button2 || 'Закрыть', 0]]) {
+      const button = node('button', strip(label));
+      button.onclick = () => answer({response, item: Number(item.value), text: input.value});
+      actions.append(button);
+    }
+    card.append(actions);
+  }
+  host.append(card);
+}
+
 function renderChat(lines) {
   const signature = JSON.stringify(lines);
   if (signature === chatSignature) return;
@@ -178,7 +252,7 @@ $('add').onsubmit = async event => {
     $('game-password').value = '';
     toast('Аккаунт добавлен');
     await loadAccounts();
-    $('account').value = String(bot.id);
+    picker.setValue($('account'), bot.id);
     $('account').dispatchEvent(new Event('change'));
   } catch (error) { toast(error.message); }
 };

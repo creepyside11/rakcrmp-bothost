@@ -8,12 +8,12 @@
   <title>Панель управления · RakCRMP</title>
   <link rel="icon" href="/logo.svg?v=rak-1" type="image/svg+xml">
   <link rel="preload" href="/brand/inter-tight.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/style.css?v=rak-2">
-  <script defer src="/server-picker.js?v=rak-2"></script>
+  <link rel="stylesheet" href="/style.css?v=rak-3">
+  <script defer src="/server-picker.js?v=rak-3"></script>
   <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
-  <link rel="stylesheet" href="/lua-studio.css?v=rak-1">
-  <script src="/lua-studio.js?v=rak-1" defer></script>
-  <script src="/app.js?v=rak-2" defer></script>
+  <link rel="stylesheet" href="/lua-studio.css?v=rak-3">
+  <script src="/lua-studio.js?v=rak-3" defer></script>
+  <script src="/app.js?v=rak-3" defer></script>
 </head>
 <body>
   <svg width="0" height="0" aria-hidden="true" style="position:absolute">
@@ -110,19 +110,11 @@
           </div>
           <div id="account-filters" class="account-filters" hidden>
             <label class="fld"><span>Статус</span>
-              <select id="status-filter">
-                <option value="all">Все статусы</option><option value="online">В игре</option>
-                <option value="connecting">Подключаются</option><option value="offline">Остановлены</option>
-                <option value="issues">Ошибки и баны</option>
-              </select>
+              <button type="button" class="server-trigger choice-trigger" id="status-filter" data-choice="Статус аккаунта" aria-haspopup="dialog" aria-controls="server-menu" aria-expanded="false" disabled>Все статусы</button>
             </label>
 
             <label class="fld"><span>Сортировка</span>
-              <select id="sort-bots">
-                <option value="status">По статусу</option><option value="name">По нику</option>
-                <option value="level">По уровню</option><option value="balance">По балансу</option>
-                <option value="id">По ID</option>
-              </select>
+              <button type="button" class="server-trigger choice-trigger" id="sort-bots" data-choice="Сортировка" aria-haspopup="dialog" aria-controls="server-menu" aria-expanded="false" disabled>По статусу</button>
             </label>
             <button type="button" class="btn" id="reset-filters">Сбросить</button>
           </div>
@@ -144,7 +136,6 @@
 
       <section class="view" data-view="proxy" aria-labelledby="proxy-title" hidden>
         <div class="hero hero-network hero-compact">
-          <div class="tile-art" aria-hidden="true"><svg class="nav-glyph"><use href="#nav-network"/></svg></div>
           <div class="hero-content">
             <h1 id="proxy-title">Прокси и VPN</h1>
             <p>Статус узлов и управление подписками.</p>
@@ -171,7 +162,6 @@
 
       <section class="view" data-view="create" aria-labelledby="create-title" hidden>
         <div class="hero hero-fleet hero-compact">
-          <div class="tile-art" aria-hidden="true"><svg class="nav-glyph"><use href="#nav-add"/></svg></div>
           <div class="hero-content">
             <h1 id="create-title">Новые аккаунты</h1>
             <p>Выберите сервер, задачу и способ подключения.</p>
@@ -180,7 +170,7 @@
         <form class="card form edit-form" id="create-form">
           <div class="two">
             <div class="fld"><label for="c-server">Сервер</label><button type="button" class="server-trigger" id="c-server" aria-haspopup="dialog" aria-controls="server-menu" aria-expanded="false" aria-label="Сервер">Выбрать сервер</button></div>
-            <label class="fld"><span>Задача</span><select id="c-task"></select></label>
+            <label class="fld"><span>Задача</span><button type="button" class="server-trigger choice-trigger" id="c-task" data-choice="Задача для аккаунта" aria-haspopup="dialog" aria-controls="server-menu" aria-expanded="false" disabled>Выберите задачу</button></label>
           </div>
           <div class="two">
             <label class="fld"><span>Ник <small>необязательно</small></span><input id="c-nick" maxlength="20" placeholder="Сгенерировать автоматически" spellcheck="false" autocapitalize="off"></label>
@@ -189,8 +179,8 @@
           <label class="fld"><span>Пароль аккаунта <small>необязательно</small></span><input id="c-pass" type="password" autocomplete="new-password" placeholder="Использовать базовый пароль"></label>
           <div class="fld">
             <label for="c-proxy">Подключение</label>
-            <button type="button" class="btn proxy-select" id="c-proxy" aria-haspopup="dialog">
-              <span id="c-proxy-selection">Напрямую, через IP Bothost</span><span aria-hidden="true">⌄</span>
+            <button type="button" class="server-trigger proxy-select" id="c-proxy" aria-haspopup="dialog" aria-controls="server-menu" aria-expanded="false">
+              <span id="c-proxy-selection">Напрямую, через IP Bothost</span>
             </button>
           </div>
           <p class="hint" id="create-hint">Для одного аккаунта можно указать собственный ник.</p>
@@ -200,13 +190,13 @@
 
       <section class="view studio-view" data-view="lua" aria-labelledby="studio-title" hidden>
         <header class="studio-header">
-          <div>
+          <div class="studio-heading">
             <h1 id="studio-title">Студия Lua</h1>
             <p id="studio-model" class="studio-model">Загрузка настроек ИИ…</p>
           </div>
           <div class="studio-project-actions">
             <label class="studio-project-label" for="studio-project">Проект</label>
-            <select id="studio-project"></select>
+            <button type="button" class="server-trigger choice-trigger" id="studio-project" data-choice="Проект Lua" aria-haspopup="dialog" aria-controls="server-menu" aria-expanded="false" disabled>Нет проектов</button>
             <button type="button" class="btn" id="studio-new" aria-expanded="false" aria-controls="studio-create">Новый проект</button>
           </div>
         </header>
@@ -220,7 +210,7 @@
           <button type="button" class="btn btn-sm" id="studio-reload" hidden>Обновить проект</button>
         </div>
         <div class="studio-empty" id="studio-empty" hidden>
-          <div class="tile-art" aria-hidden="true"><svg class="nav-glyph"><use href="#nav-lua"/></svg></div>
+          <div class="studio-tools-art" aria-hidden="true"></div>
           <h2>Первый проект Lua</h2>
           <p>Опишите задачу агенту или вставьте свой код и приложите файлы для доработки.</p>
           <button type="button" class="btn btn-solid" id="studio-first">Создать проект</button>
@@ -258,7 +248,7 @@
             </div>
             <div class="studio-status studio-code-status" id="studio-code-status" role="status" hidden></div>
             <div class="studio-versions">
-              <select id="studio-versions" aria-label="История версий"></select>
+              <button type="button" class="server-trigger choice-trigger" id="studio-versions" data-choice="История версий" aria-haspopup="dialog" aria-controls="server-menu" aria-expanded="false" disabled>История версий</button>
               <button type="button" class="btn btn-sm" id="studio-restore">Восстановить</button>
             </div>
           </div>
@@ -267,7 +257,6 @@
 
       <section class="view" data-view="more" aria-labelledby="settings-title" hidden>
         <div class="hero hero-routes hero-compact">
-          <div class="tile-art" aria-hidden="true"><svg class="nav-glyph"><use href="#nav-settings"/></svg></div>
           <div class="hero-content">
             <h1 id="settings-title">Настройки</h1>
             <button type="button" class="btn hero-link" id="show-updates" aria-haspopup="dialog">
@@ -280,7 +269,11 @@
         </div>
         <div class="settings-grid">
           <section class="card setting-links" aria-labelledby="scenarios">
-            <h2 id="scenarios">Настройки задач</h2>
+            <h2 id="scenarios">Разделы настроек</h2>
+            <button type="button" class="setting-link" data-setting="resources" aria-haspopup="dialog" aria-controls="setting-page">
+              <svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18a10 10 0 1 1 18 0H3Z M12 14l5-6 M5 12h2 M12 5v2 M17 12h2"/><circle cx="12" cy="14" r="1.5"/></svg>
+              <span><strong>Ресурсы сервера</strong><small>Нагрузка CPU, оперативная память и диск</small></span>
+            </button>
             <button type="button" class="setting-link" data-setting="captcha" aria-haspopup="dialog" aria-controls="setting-page">
               <svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="4"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/><rect x="9" y="9" width="6" height="6" rx="1"/></svg>
               <span><strong>Капча ИИ</strong><small>Модель, API-токен и ручной ввод</small></span>
@@ -296,14 +289,14 @@
           </section>
           <div class="card form">
             <h2>Игровой проект</h2>
-            <label class="fld"><span>Активный проект</span><select id="p-project"></select></label>
+            <label class="fld"><span>Активный проект</span><button type="button" class="server-trigger choice-trigger" id="p-project" data-choice="Игровой проект" aria-haspopup="dialog" aria-controls="server-menu" aria-expanded="false" disabled>Нет проектов</button></label>
             <p class="hint">При переключении текущие боты остановятся. Списки аккаунтов хранятся отдельно для каждого проекта.</p>
             <button type="button" class="btn" id="p-go">Переключить проект</button>
           </div>
           <form class="card form" id="settings-form">
             <h2>Новые аккаунты</h2>
             <label class="fld"><span>Базовый пароль</span><input id="s-pass" type="password" autocomplete="new-password"></label>
-            <label class="fld"><span>Задача по умолчанию</span><select id="s-task"></select></label>
+            <label class="fld"><span>Задача по умолчанию</span><button type="button" class="server-trigger choice-trigger" id="s-task" data-choice="Задача по умолчанию" aria-haspopup="dialog" aria-controls="server-menu" aria-expanded="false" disabled>Выберите задачу</button></label>
             <button class="btn btn-solid" type="submit">Сохранить</button>
           </form>
           <div class="card form">
@@ -334,6 +327,8 @@
       <details open>
         <summary><time datetime="2026-12-28">28 декабря 2026</time>Новый интерфейс RakCRMP</summary>
         <ul>
+          <li>В настройках можно проверить загрузку процессора, памяти и диска сервера.</li>
+          <li>У разделов появились свои иллюстрации, а у списков выбора — поиск и прокрутка.</li>
           <li>Настройки капчи ИИ, ледяных мостов и рекламы открываются на весь экран.</li>
           <li>В меню выбора сервера появились поиск и количество игроков онлайн.</li>
           <li>На компьютере разделы теперь в верхней панели, на телефоне — в нижнем меню.</li>
@@ -392,7 +387,22 @@
       <img class="wordmark" src="/brand/wordmark.svg" width="145" height="23" alt="RakCRMP">
     </header>
     <div class="setting-body">
-      <h1 id="setting-title"></h1>
+      <div class="setting-heading"><h1 id="setting-title"></h1></div>
+      <section id="resource-panel" class="card resource-panel" aria-labelledby="setting-title" hidden>
+        <div class="resource-tools">
+          <div>
+            <h2>Текущая нагрузка</h2>
+            <p class="hint" id="resource-time"></p>
+          </div>
+          <button type="button" id="resource-refresh" class="btn">
+            <svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v6h-6m6 0a8.4 8.4 0 1 0-2 6"/></svg>
+            Обновить
+          </button>
+        </div>
+        <p id="resource-status" class="hint" role="status"></p>
+        <div id="resource-meters" hidden></div>
+        <p class="hint">Показатели системы, в которой запущена панель. Лимиты контейнера могут отличаться. Автообновление каждые 10 секунд.</p>
+      </section>
       <p class="hint" id="setting-status" role="status" hidden></p>
       <button type="button" class="btn" id="setting-retry" hidden>Повторить загрузку</button>
       <form class="card form" id="ad-form" aria-labelledby="setting-title" hidden>
@@ -420,11 +430,7 @@
         <label class="fld fld-check"><input id="ai-enabled" type="checkbox"><span>Распознавать капчу через ИИ</span></label>
         <label class="fld fld-check"><input id="ai-media" type="checkbox"><span>Отправлять картинку модели (медиа)</span></label>
         <label class="fld"><span>Ручной ввод в Telegram</span>
-          <select id="ai-manual">
-            <option value="off">Выключен — только ИИ</option>
-            <option value="fallback">При ошибке ИИ — спросить меня</option>
-            <option value="always">Всегда спрашивать меня</option>
-          </select>
+          <button type="button" class="server-trigger choice-trigger" id="ai-manual" data-choice="Ручной ввод в Telegram" aria-haspopup="dialog" aria-controls="server-menu" aria-expanded="false" disabled>Выключен — только ИИ</button>
         </label>
         <p class="hint">В ручном режиме бот пришлёт картинку в Telegram. Отправьте ответ в чат. В режиме «При ошибке ИИ» запрос придёт только при сбое распознавания.</p>
         <p class="hint" id="ai-key-state">Токен не задан.</p>

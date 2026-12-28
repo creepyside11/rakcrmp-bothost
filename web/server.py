@@ -40,7 +40,7 @@ ROOT = os.path.dirname(HERE)
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from logic import web_bridge  # noqa: E402
+from logic import system_resources, web_bridge  # noqa: E402
 from web.auth import Auth  # noqa: E402
 from web.lua_studio import LuaStudio, MAX_BODY as MAX_STUDIO_BODY, StudioError  # noqa: E402
 from web import tg_auth  # noqa: E402
@@ -254,6 +254,13 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"error": "нужен вход"}, 401)
                 return
             self._json(self._state())
+            return
+        if path == "/api/resources":
+            if not self._authed():
+                self._json({"error": "нужен вход"}, 401)
+                return
+            data = system_resources.snapshot()
+            self._json({"ok": True, **data, "logical_cpus": os.cpu_count(), "ts": time.time()})
             return
         if path == "/api/config":
             if not self._authed():

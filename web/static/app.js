@@ -57,9 +57,9 @@ const api = (path, body = {}, signal) => request('/api/' + path, body, signal);
 const getJSON = (path) => request(path);
 const settingPage = $('#setting-page');
 let settingsRequest = null;
-const serverPicker = makeServerPicker(signal => request('/api/online', undefined, signal));
-const setCreateServers = serverPicker.bind($('#c-server'));
-const setFilterServers = serverPicker.bind($('#server-filter'), {
+const picker = makePanelPicker(signal => request('/api/online', undefined, signal));
+const setCreateServers = picker.bind($('#c-server'));
+const setFilterServers = picker.bind($('#server-filter'), {
   filter: true,
   change(value) {
     S.serverFilter = value;
@@ -67,7 +67,7 @@ const setFilterServers = serverPicker.bind($('#server-filter'), {
     renderBulk();
   },
 });
-const luaStudio = makeLuaStudio({ get: (path, signal) => request(path, undefined, signal), post: api });
+const luaStudio = makeLuaStudio({ picker, get: (path, signal) => request(path, undefined, signal), post: api });
 
 function esc(value) {
   return String(value ?? '').replace(/[&<>"']/g, (char) => (
@@ -108,41 +108,32 @@ function openSheet(title, html = '', resolve = null) {
     <button type="button" class="icon" aria-label="Закрыть окно" data-close>×</button></div>${html}`;
   $('[data-close]', sheet).onclick = () => closeSheet();
   settleSheet = resolve;
-  $('#sheet-wrap').showModal();
+  showPanelDialog($('#sheet-wrap'), () => closeSheet());
   return sheet;
 }
 
-function choose(title, options, { searchable = false, hint = '' } = {}) {
-  return new Promise((resolve) => {
-    const sheet = openSheet(title, `${hint ? `<p class="hint">${esc(hint)}</p>` : ''}
-      ${searchable ? '<input type="search" aria-label="Поиск прокси" placeholder="Поиск прокси" data-option-search>' : ''}
-      <div class="sheet-options"></div>`, resolve);
-    const list = $('.sheet-options', sheet);
-    const search = $('[data-option-search]', sheet);
-    const usage = countProxyAccounts(S.bots);
-    for (const option of options) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'opt';
-      button.innerHTML = `<span class="proxy-line"><span>${esc(option.label)}</span>${proxyCountsMarkup(option.proxyKey, usage)}</span>
-        ${option.note ? `<small>${esc(option.note)}</small>` : ''}`;
-      button.onclick = () => closeSheet(option.value);
-      if (search) button.dataset.search = `${option.label} ${option.note || ''}`.toLowerCase();
-      list.appendChild(button);
-    }
-    if (search) {
-      const empty = document.createElement('p');
-      empty.className = 'hint';
-      empty.textContent = 'Прокси не найдены';
-      empty.hidden = true;
-      list.appendChild(empty);
-      search.oninput = () => {
-        const query = search.value.trim().toLowerCase();
-        const buttons = $$('button', list);
-        for (const button of buttons) button.hidden = !button.dataset.search.includes(query);
-        empty.hidden = buttons.some(button => !button.hidden);
-      };
-    }
+function choose(title, options, {selected, source, hint = ''} = {}) {
+  const usage = countProxyAccounts(S.bots);
+  // Only an explicit confirmation gets a separate cancel/confirm sheet.
+  if (options.length !== 1 || options[0].value !== true) {
+    closeSheet();
+    return picker.pick(title, options, {
+      selected, source,
+      decorate(name, option) {
+        if (option.proxyKey) name.insertAdjacentHTML('beforeend', proxyCountsMarkup(option.proxyKey, usage));
+      },
+    });
+  }
+  return new Promise(resolve => {
+    const sheet = openSheet(title, hint ? `<p class="hint">${esc(hint)}</p>` : '', resolve);
+    const option = options[0];
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'opt';
+    button.innerHTML = `<span class="proxy-line"><span>${esc(option.label)}</span>${proxyCountsMarkup(option.proxyKey, usage)}</span>
+      ${option.note ? `<small>${esc(option.note)}</small>` : ''}`;
+    button.onclick = () => closeSheet(true);
+    sheet.appendChild(button);
     const cancel = document.createElement('button');
     cancel.type = 'button';
     cancel.className = 'btn';
@@ -218,7 +209,7 @@ async function showGate({ resume = false, message = '' } = {}) {
   settingsRequest?.abort();
   settingsRequest = null;
   $('#ai-key').value = '';
-  serverPicker.reset();
+  picker.reset();
   $('#app').hidden = true;
   $('#gate').hidden = false;
   setSelectMode(false);
@@ -341,19 +332,11 @@ function projectTitle() {
 }
 
 function fillProjects() {
-  const sel = $('#p-project');
-  if (!sel) return;
-  const list = projectList();
   const active = currentProject();
-  if (!list.length) {
-    sel.innerHTML = '<option value="">проект один</option>';
-    return;
-  }
-  sel.innerHTML = list.map((p) => {
-    const mark = p.key === active ? ' • активный' : '';
-    return `<option value="${esc(p.key)}">${esc(p.title)}${mark}</option>`;
-  }).join('');
-  sel.value = active || list[0].key;
+  picker.setChoices($('#p-project'), projectList().map(project => ({
+    value: project.key,
+    label: project.title + (project.key === active ? ' • активный' : ''),
+  })), active);
 }
 
 async function onSwitchProject() {
@@ -400,7 +383,7 @@ async function onSwitchProject() {
 /* ---------- формы ---------- */
 
 function resetProjectServers(key) {
-  serverPicker.reset();
+  picker.reset();
   if (S.config) {
     S.config.active_project = key;
     S.config.servers = [];
@@ -411,13 +394,10 @@ function fillForms() {
   const servers = (S.config && S.config.servers) || [];
   const tasks = S.config?.tasks || Object.keys(TASK_NAMES);
   setCreateServers(servers);
-  if (S.view === 'create') serverPicker.load();
-  for (const select of [$('#c-task'), $('#s-task')]) {
-    const active = select.value;
-    select.replaceChildren(...tasks.map(task => new Option(TASK_NAMES[task] || task, task)));
-    if (tasks.includes(active)) select.value = active;
-  }
-
+  if (S.view === 'create') picker.load();
+  const taskChoices = tasks.map(value => ({value, label: TASK_NAMES[value] || value}));
+  picker.setChoices($('#c-task'), taskChoices);
+  picker.setChoices($('#s-task'), taskChoices);
   fillProjects();
 }
 
@@ -588,7 +568,7 @@ function renderFilterControls() {
   badge.textContent = String(count);
   badge.hidden = !count;
   $('#filter-toggle').classList.toggle('on', Boolean(count));
-  $('#status-filter').value = S.filter;
+  if ($('#status-filter').value !== S.filter) picker.setValue($('#status-filter'), S.filter);
   $('#only-favorites').textContent = S.onlyFavorites ? '★' : '☆';
   $('#only-favorites').setAttribute('aria-pressed', String(S.onlyFavorites));
 }
@@ -624,7 +604,7 @@ function resetFilters() {
   S.sort = 'status';
   $('#q').value = '';
   fillServerFilter();
-  $('#sort-bots').value = S.sort;
+  picker.setValue($('#sort-bots'), S.sort);
   applyFilter('all');
 }
 
@@ -1028,7 +1008,7 @@ async function selectCreateProxy() {
     const value = await choose('Подключение для новых аккаунтов', options.map(option => ({
       ...option,
       note: option.value === S.createProxy.value ? ['Выбрано', option.note].filter(Boolean).join(' · ') : option.note,
-    })), { searchable: true });
+    })), { selected: S.createProxy.value, source: button });
     if (value === null) return;
     checkProject(project);
     S.createProxy = options.find(option => option.value === value) || DIRECT_PROXY;
@@ -1098,7 +1078,7 @@ async function onBotAction(bot, action) {
       const tasks = S.config?.tasks || Object.keys(TASK_NAMES);
       const task = await choose('Задача для ' + nick, tasks.map(value => ({
         label: TASK_NAMES[value] || value, value, note: value === bot.task ? 'Текущая задача' : '',
-      })));
+      })), {selected: bot.task});
       if (task !== null) await execute('task', { id, task }, 'Задача изменена');
       return;
     }
@@ -1117,7 +1097,7 @@ async function onBotAction(bot, action) {
         note: matches(option) ? ['Текущее подключение', option.note].filter(Boolean).join(' · ') : option.note,
       }));
       const proxy = await choose('Прокси для ' + nick, options, {
-        searchable: true,
+        selected: options.find(matches)?.value,
       });
       if (proxy === null || options.some(option => option.value === proxy && matches(option))) return;
       const selection = proxy.startsWith('node:') ? { node: proxy.slice(5) } : { proxy: proxy || 'none' };
@@ -1283,7 +1263,7 @@ function proxyCountsMarkup(key, counts) {
 
 function updateProxyCounts() {
   const counts = countProxyAccounts(S.bots);
-  for (const element of $$('#sheet [data-proxy-key], #c-proxy-selection [data-proxy-key]')) {
+  for (const element of $$('#sheet [data-proxy-key], #server-menu [data-proxy-key], #c-proxy-selection [data-proxy-key]')) {
     const usage = counts.get(element.dataset.proxyKey);
     $('.node-online', element).textContent = proxyCount(usage, 'online') + ' онлайн';
     $('.node-offline', element).textContent = proxyCount(usage, 'offline') + ' офлайн';
@@ -1498,6 +1478,8 @@ async function onCreate(event) {
     if (!created) throw new Error('Создать аккаунты не удалось');
     good(count > 1 ? `Создано аккаунтов: ${created} из ${count}` : 'Аккаунт добавлен');
     form.reset();
+    picker.setValue($('#c-task'), '');
+    $('#c-task').dispatchEvent(new Event('change'));
     S.createProxy = DIRECT_PROXY;
     renderCreateProxy();
     resetFilters();
@@ -1529,16 +1511,114 @@ async function onSettings(event) {
   }
 }
 
+function makeResourceMonitor() {
+  const panel = $('#resource-panel');
+  const status = $('#resource-status');
+  const time = $('#resource-time');
+  const meters = $('#resource-meters');
+  const refresh = $('#resource-refresh');
+  const percent = new Intl.NumberFormat('ru', {maximumFractionDigits: 1});
+  const amount = new Intl.NumberFormat('ru', {maximumFractionDigits: 2});
+  const gib = bytes => amount.format(bytes / 1024 ** 3) + ' ГиБ';
+  let requestInFlight = null;
+  let timer;
+
+  function meter(title, value, note) {
+    const row = document.createElement('div');
+    row.className = 'resource-meter';
+    const available = Number.isFinite(value) && value >= 0 && value <= 100;
+    row.innerHTML = '<div><b></b><strong></strong></div><div class="resource-track" aria-hidden="true"><i></i></div><p class="hint"></p>';
+    $('b', row).textContent = title;
+    $('strong', row).textContent = available ? percent.format(value) + ' %' : '—';
+    $('p', row).textContent = available ? note : 'Данные недоступны';
+    row.dataset.level = !available ? 'unknown' : value >= 90 ? 'high' : value >= 75 ? 'medium' : 'normal';
+    $('i', row).style.width = (available ? value : 0) + '%';
+    return row;
+  }
+
+  function storage(title, total, free, label) {
+    if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(free) || free < 0 || free > total) {
+      return meter(title, null);
+    }
+    const used = total - free;
+    return meter(title, used / total * 100, `${gib(used)} из ${gib(total)} · ${label} ${gib(free)}`);
+  }
+
+  function visible() {
+    return settingPage.open && !panel.hidden && !document.hidden;
+  }
+
+  function stop() {
+    clearInterval(timer);
+    requestInFlight?.abort();
+    requestInFlight = null;
+    refresh.disabled = false;
+  }
+
+  async function sample() {
+    if (!visible() || requestInFlight) return;
+    const controller = requestInFlight = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    refresh.disabled = true;
+    if (meters.hidden) status.textContent = 'Проверяем ресурсы…';
+    try {
+      const data = await request('/api/resources', undefined, controller.signal);
+      if (requestInFlight !== controller || !visible()) return;
+      if (!data.ok || !Number.isFinite(data.ts)) throw new Error('Нет данных');
+      meters.replaceChildren(
+        meter('Процессор · CPU', data.cpu, data.logical_cpus ? 'Логических ядер · ' + data.logical_cpus : 'Загрузка процессора'),
+        storage('Оперативная память', data.ram_total, data.ram_available, 'доступно'),
+        storage('Диск /', data.disk_total, data.disk_free, 'свободно'),
+      );
+      meters.hidden = false;
+      time.textContent = 'Обновлено в ' + new Date(data.ts * 1000).toLocaleTimeString('ru');
+      status.textContent = '';
+    } catch (error) {
+      if (requestInFlight !== controller || !visible()) return;
+      if (error.status === 401) {
+        stop();
+        return showGate({message: 'Сеанс завершён. Войди снова.'});
+      }
+      status.textContent = meters.hidden ? 'Не удалось получить данные. Повторите проверку.'
+        : 'Не удалось обновить показатели. Показаны последние данные.';
+    } finally {
+      clearTimeout(timeout);
+      if (requestInFlight === controller) {
+        requestInFlight = null;
+        refresh.disabled = false;
+      }
+    }
+  }
+
+  function resume() {
+    stop();
+    if (!visible()) return;
+    sample();
+    timer = setInterval(sample, 10000);
+  }
+
+  refresh.onclick = sample;
+  settingPage.addEventListener('close', () => { if (!settingPage.open) stop(); });
+  document.addEventListener('visibilitychange', resume);
+  return show => {
+    panel.hidden = !show;
+    meters.hidden = true;
+    time.textContent = status.textContent = '';
+    resume();
+  };
+}
+
+const showResources = makeResourceMonitor();
+
 function showSetting(button) {
+  settingPage.dataset.section = button.dataset.setting;
   $('#setting-title').textContent = $('strong', button).textContent;
   for (const form of $$('form', settingPage)) {
     form.hidden = form.id !== button.dataset.setting + '-form';
   }
   $('#setting-notices').replaceChildren();
-  showPanelDialog(settingPage, () => {
-    if ($('#sheet-wrap').open) closeSheet();
-    else settingPage.close();
-  });
+  showPanelDialog(settingPage);
+  showResources(button.dataset.setting === 'resources');
   settingPage.scrollTop = 0;
 }
 
@@ -1555,7 +1635,7 @@ async function loadSettings() {
     const result = response.result || {};
     if (controller.signal.aborted || S.view !== 'more') return;
     if (result.base_password && document.activeElement !== $('#s-pass')) $('#s-pass').value = result.base_password;
-    if (result.default_task && document.activeElement !== $('#s-task')) $('#s-task').value = result.default_task;
+    if (result.default_task && document.activeElement !== $('#s-task')) picker.setValue($('#s-task'), result.default_task);
     renderCaptchaSettings(result.captcha_ai || {});
     renderAdSettings(result.ad || {});
     renderIceSettings(result.ice || {});
@@ -1681,7 +1761,7 @@ function renderCaptchaSettings(ai) {
   if (document.activeElement !== $('#ai-model')) $('#ai-model').value = ai.model || '';
   $('#ai-enabled').checked = ai.enabled !== false;
   $('#ai-media').checked = ai.media !== false;
-  $('#ai-manual').value = ['off', 'fallback', 'always'].includes(ai.manual) ? ai.manual : 'off';
+  picker.setValue($('#ai-manual'), ai.manual);
   $('#ai-key-state').textContent = ai.has_key
     ? `Токен сохранён: ${ai.key_hint || '••••'}. Новый ввод заменит его.`
     : 'Токен не задан.';
@@ -1744,13 +1824,28 @@ function showView(name) {
     window.scrollTo({ top: 0 });
     if (name === 'accounts') renderBots();
     if (name === 'proxy') loadVpn();
-    if (name === 'create') serverPicker.load();
+    if (name === 'create') picker.load();
     if (name === 'more') loadSettings();
     if (name === 'lua') luaStudio.open();
   }
 }
 
 function wire() {
+  picker.setChoices($('#status-filter'), [
+    {value: 'all', label: 'Все статусы'}, {value: 'online', label: 'В игре'},
+    {value: 'connecting', label: 'Подключаются'}, {value: 'offline', label: 'Остановлены'},
+    {value: 'issues', label: 'Ошибки и баны'},
+  ]);
+  picker.setChoices($('#sort-bots'), [
+    {value: 'status', label: 'По статусу'}, {value: 'name', label: 'По нику'},
+    {value: 'level', label: 'По уровню'}, {value: 'balance', label: 'По балансу'},
+    {value: 'id', label: 'По ID'},
+  ]);
+  picker.setChoices($('#ai-manual'), [
+    {value: 'off', label: 'Выключен — только ИИ'},
+    {value: 'fallback', label: 'При ошибке ИИ — спросить меня'},
+    {value: 'always', label: 'Всегда спрашивать меня'},
+  ]);
   for (const button of $$('[data-setting]')) button.onclick = () => showSetting(button);
   $('#setting-back').onclick = () => settingPage.close();
   $('#setting-retry').onclick = loadSettings;

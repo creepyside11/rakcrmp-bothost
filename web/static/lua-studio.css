@@ -3,14 +3,24 @@
   display: flex;
   gap: 20px; justify-content: space-between; padding: 21px 24px;
 }
+.studio-heading { flex: 1; min-width: 0; display: grid; align-content: center; column-gap: 12px; grid-template-columns: minmax(0,1fr) min(42%, 235px); }
+.studio-heading::after {
+  content: ""; grid-column: 2; grid-row: 1 / span 2; align-self: center;
+  aspect-ratio: 2.22; width: 100%; background: url("/art/panel/lua.webp") center / contain no-repeat;
+}
+.studio-heading h1 { align-self: end; }
+.studio-tools-art {
+  position: absolute; z-index: -1; inset: 6% 3% 6% auto; width: 31%;
+  background: url("/art/panel/toolbox.webp") center / contain no-repeat;
+}
 .studio-header h1 { font-size: clamp(29px, 4vw, 46px); letter-spacing: -.035em; }
 .studio-model { margin-top: 6px; color: var(--dim); overflow-wrap: anywhere; font-size: 14px; }
 .studio-project-actions, .studio-create, .studio-code-actions, .studio-versions {
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0;
 }
 .studio-project-label { color: var(--dim); font-size: 14px; }
-.studio-project-actions select { width: min(230px, 33vw); min-width: 0; }
-.studio-view select { min-height: 44px; }
+.studio-project-actions .choice-trigger { width: min(230px, 33vw); min-width: 0; }
+.studio-view .choice-trigger { min-height: 44px; }
 .studio-create, .studio-empty {
   margin-top: 14px; padding: 16px;
 }
@@ -62,16 +72,17 @@
 .studio-code-actions, .studio-versions { padding: 9px 14px; }
 .studio-code-actions { justify-content: flex-end; }
 .studio-versions { border-top: 1px solid var(--stroke); }
-.studio-versions select { flex: 1 1 120px; min-width: 0; }
+.studio-versions .choice-trigger { flex: 1 1 120px; min-width: 0; }
 @media (max-width: 1000px) {
   .studio-grid { grid-template-columns: minmax(0, 1fr); }
+  .studio-header { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .studio-project-actions { justify-content: flex-start; }
 }
 @media (max-width: 780px) {
-  .studio-header { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 12px; padding: 17px; }
+  .studio-header { align-items: start; gap: 12px; padding: 17px; }
   .studio-grid { gap: 10px; }
   #studio-code { min-height: 285px; font-size: 16px; }
-  .studio-project-actions select { flex: 1 1 110px; width: auto; }
+  .studio-project-actions .choice-trigger { flex: 1 1 110px; width: auto; }
   .studio-code-actions .btn { flex: 1 1 auto; }
   .studio-project-label { flex-basis: 100%; }
   .studio-versions .btn { flex: auto; }

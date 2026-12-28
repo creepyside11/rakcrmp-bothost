@@ -1,6 +1,6 @@
 'use strict';
 
-function makeLuaStudio({ get, post }) {
+function makeLuaStudio({ picker, get, post }) {
   const ui = Object.fromEntries([
     'model', 'project', 'new', 'create', 'name', 'cancel', 'status', 'reload', 'empty', 'first',
     'workspace', 'messages', 'files', 'attachments', 'chat', 'message', 'send',
@@ -54,9 +54,7 @@ function makeLuaStudio({ get, post }) {
   }
 
   function renderIndex() {
-    ui.project.replaceChildren(...projects.map(item => new Option(item.name, item.id)));
-    if (!projects.length) ui.project.add(new Option('Нет проектов', ''));
-    ui.project.value = project?.id || '';
+    picker.setChoices(ui.project, projects.map(item => ({label: item.name, value: item.id})), project?.id);
     ui.empty.hidden = !loaded || projects.length > 0;
     ui.workspace.hidden = !project;
     ui.model.textContent = provider
@@ -121,12 +119,12 @@ function makeLuaStudio({ get, post }) {
     codeStatus();
     renderMessages(next.messages);
     renderAttachments(next.files);
-    ui.versions.replaceChildren(new Option('История версий', ''));
-    for (const version of [...next.versions].reverse()) {
+    const versions = [...next.versions].reverse().map(version => {
       const date = new Date(version.at * 1000).toLocaleString('ru');
-      ui.versions.add(new Option('Версия ' + version.revision + ' · ' + date, version.revision));
-    }
-    ui.project.value = next.id;
+      return {label: 'Версия ' + version.revision + ' · ' + date, value: version.revision};
+    });
+    picker.setChoices(ui.versions, [{label: 'История версий', value: ''}, ...versions], '');
+    picker.setValue(ui.project, next.id);
     ui.workspace.hidden = false;
     controls();
   }
@@ -202,7 +200,7 @@ function makeLuaStudio({ get, post }) {
   };
   ui.project.onchange = () => {
     const id = ui.project.value;
-    ui.project.value = project?.id || '';
+    picker.setValue(ui.project, project?.id);
     run(async signal => {
       await saveDraft(signal);
       accept(await get('/api/lua-studio/' + id, signal), signal);
@@ -331,7 +329,7 @@ function makeLuaStudio({ get, post }) {
       ui.message.value = '';
       ui.messages.replaceChildren();
       ui.attachments.replaceChildren();
-      ui.versions.replaceChildren();
+      picker.setChoices(ui.versions, []);
       ui.create.reset();
       createForm(false);
       status('');

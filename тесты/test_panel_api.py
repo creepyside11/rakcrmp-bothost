@@ -110,6 +110,29 @@ class PanelBase(unittest.TestCase):
             json.dump({"bots": bots}, fh)
 
 
+class ResourcesTests(PanelBase):
+    def test_requires_panel_session_before_sampling(self):
+        os.environ["PANEL_TOKEN"] = "machine-only"
+        with mock.patch("logic.system_resources.snapshot") as snapshot:
+            for headers in ({}, {"X-Panel-Token": "machine-only"}):
+                status, _, _ = self._request("/api/resources", headers=headers)
+                self.assertEqual(status, 401)
+            snapshot.assert_not_called()
+
+    def test_returns_partial_system_readings_without_caching(self):
+        cookie = self._login()
+        metrics = {"cpu": 0.0, "ram_total": 8192, "ram_available": 0,
+                   "disk_total": None, "disk_free": None}
+        with mock.patch("logic.system_resources.snapshot", return_value=metrics):
+            status, data, headers = self._request("/api/resources", cookie=cookie)
+        self.assertEqual(status, 200)
+        self.assertTrue(data["ok"])
+        self.assertGreater(data["ts"], 0)
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        for key, value in metrics.items():
+            self.assertEqual(data[key], value)
+
+
 class OnlineTests(PanelBase):
     def test_normalizes_numbers_bool_and_color(self):
         cookie = self._login()

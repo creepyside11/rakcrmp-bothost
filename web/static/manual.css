@@ -44,6 +44,5 @@
   .manual-bar .live em { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .manual-bar .btn { min-height: 40px; padding: 6px 11px; }
   .composer .btn { padding-inline: 11px; }
-  .manual-content .hero .tile-art { width: min(17%,72px); }
   .chat { min-height: 205px; height: min(41dvh,350px); }
 }

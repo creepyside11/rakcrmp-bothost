@@ -1,19 +1,30 @@
 'use strict';
 
-// The native Telegram back action must close only the topmost open layer.
+// A single Telegram handler prevents a back tap from closing two stacked dialogs.
+const panelDialogs = [];
+function panelBack() {
+  const top = [...panelDialogs].reverse().find(layer => layer.dialog.open);
+  top?.backAction();
+}
+
 function showPanelDialog(dialog, backAction = () => dialog.close()) {
   dialog.showModal();
-  const back = window.Telegram?.WebApp?.BackButton;
-  if (!back || !window.Telegram.WebApp.initData) return;
-  const onBack = () => { if (dialog.open) backAction(); };
-  try {
-    back.onClick(onBack);
+  const app = window.Telegram?.WebApp;
+  const back = app?.BackButton;
+  if (!back || !app.initData || app.isVersionAtLeast?.('6.1') === false) return;
+  const layer = {dialog, backAction};
+  panelDialogs.push(layer);
+  dialog.addEventListener('close', () => {
+    panelDialogs.splice(panelDialogs.indexOf(layer), 1);
+    if (!panelDialogs.length) {
+      back.offClick(panelBack);
+      back.hide();
+    }
+  }, {once: true});
+  if (panelDialogs.length === 1) {
+    back.onClick(panelBack);
     back.show();
-    dialog.addEventListener('close', () => {
-      back.offClick(onBack);
-      if (!document.querySelector('#setting-page[open], #server-menu[open]')) back.hide();
-    }, { once: true });
-  } catch { /* Older WebViews still have the in-page controls. */ }
+  }
 }
 
 function shortServerName(value) {
@@ -35,14 +46,14 @@ function serverIndex(rows) {
   return value => byName.get(value.trim().toLowerCase()) || aliases.get(shortServerName(value).toLowerCase());
 }
 
-function makeServerPicker(fetchOnline) {
+function makePanelPicker(fetchOnline) {
   const menu = document.createElement('dialog');
   menu.id = 'server-menu';
   menu.setAttribute('aria-labelledby', 'server-menu-title');
   menu.innerHTML = `
     <div class="server-menu-head">
       <h2 id="server-menu-title">Выберите сервер</h2>
-      <button type="button" class="icon" data-dismiss aria-label="Закрыть выбор сервера">×</button>
+      <button type="button" class="icon" data-dismiss aria-label="Закрыть меню">×</button>
     </div>
     <label class="search-wrap"><span class="search-mark" aria-hidden="true"></span>
       <input type="search" autocomplete="off" placeholder="Название или номер" aria-label="Поиск сервера">
@@ -57,7 +68,9 @@ function makeServerPicker(fetchOnline) {
   const list = menu.querySelector('.server-options');
   const status = menu.querySelector('[role=status]');
   const refresh = menu.querySelector('[data-refresh]');
+  const heading = menu.querySelector('h2');
   const controls = [];
+  const fields = new WeakMap();
   let current, records = [], lookup = serverIndex([]), stale = false, updated = 0, pending = null;
 
   function part(tag, cls, text) {
@@ -96,8 +109,7 @@ function makeServerPicker(fetchOnline) {
     }
   }
 
-  function draw(scrollToSelection = false) {
-    if (!current) return;
+  function serverOptions() {
     const {button, filter, manual, names} = current;
     const q = search.value.trim().toLowerCase();
     const values = filter ? ['', ...names] : names.length ? names : records.map(row => row.name);
@@ -108,8 +120,6 @@ function makeServerPicker(fetchOnline) {
       return shortServerName(value).toLowerCase().includes(q) || row?.firstname?.toLowerCase().includes(q)
         || Boolean(row?.id && String(row.id).startsWith(q.replace(/^#/, '')));
     });
-    const focused = list.contains(document.activeElement) ? document.activeElement.value : null;
-    const oldScroll = list.scrollTop;
     const options = entries.map(value => {
       const option = part('button', 'server-option', '');
       option.type = 'button';
@@ -124,17 +134,47 @@ function makeServerPicker(fetchOnline) {
       option.value = search.value.trim();
       options.push(option);
     }
-    list.replaceChildren(...options);
     if (!options.length) {
-      list.append(part('p', 'muted', pending && !values.length ? 'Загрузка серверов…'
+      options.push(part('p', 'muted', pending && !values.length ? 'Загрузка серверов…'
         : q ? 'Сервер не найден. Попробуйте другое название.'
         : 'Список недоступен. Попробуйте обновить.'));
     }
     status.textContent = pending ? 'Обновляем онлайн…' : stale && records.length ? 'Сохранённые данные'
       : !records.length ? 'Онлайн недоступен' : 'Серверов · ' + entries.filter(Boolean).length;
     refresh.disabled = !!pending;
+    return options;
+  }
+
+  function choiceOptions() {
+    const {items, selected, decorate} = current;
+    const q = search.value.trim().toLowerCase();
+    const options = [];
+    items.forEach((item, index) => {
+      if (q && ![item.label, item.note].some(text => String(text ?? '').toLowerCase().includes(q))) return;
+      const option = part('button', 'server-option choice-option', '');
+      option.type = 'button';
+      // Keep arbitrary API values (including proxy URLs) out of the option DOM.
+      option.value = String(index);
+      if (selected !== undefined) option.setAttribute('aria-pressed', String(item.value === selected));
+      const name = part('span', 'server-name', item.label);
+      decorate?.(name, item);
+      if (item.note) name.append(part('small', 'choice-note', item.note));
+      option.append(name);
+      options.push(option);
+    });
+    status.textContent = 'Вариантов · ' + options.length;
+    return options.length ? options : [part('p', 'muted', q ? 'Ничего не найдено' : 'Нет доступных вариантов')];
+  }
+
+  function draw(scrollToSelection = false) {
+    if (!current) return;
+    const focused = list.contains(document.activeElement) ? document.activeElement.value : null;
+    const oldScroll = list.scrollTop;
+    const options = current.items ? choiceOptions() : serverOptions();
+    list.replaceChildren(...options);
     list.scrollTop = oldScroll;
-    const item = options.find(el => el.value === (scrollToSelection ? button.value : focused));
+    const item = scrollToSelection ? list.querySelector('[aria-pressed=true]')
+      : options.find(el => el.value === focused);
     if (scrollToSelection) item?.scrollIntoView({block:'nearest'});
     else item?.focus({preventScroll:true});
   }
@@ -143,7 +183,7 @@ function makeServerPicker(fetchOnline) {
     if (pending || (!force && Date.now() - updated < 60000)) return;
     const ticket = pending = new AbortController();
     const timeout = setTimeout(() => ticket.abort(), 12000);
-    draw();
+    if (!current?.items) draw();
     try {
       const data = await fetchOnline(ticket.signal);
       if (ticket !== pending) return;
@@ -160,29 +200,77 @@ function makeServerPicker(fetchOnline) {
       if (ticket === pending) {
         pending = null;
         controls.forEach(paint);
-        draw();
+        if (!current?.items) draw();
       }
     }
   }
 
-  function close() {
-    if (current) current.button.setAttribute('aria-expanded', 'false');
+  function close(result = null) {
+    const previous = current;
     current = null;
+    previous?.source?.setAttribute('aria-expanded', 'false');
     if (menu.open) menu.close();
+    previous?.resolve?.(result);
   }
+
+  function open(control) {
+    if (current) close();
+    current = control;
+    control.source ??= control.button;
+    const isChoice = Boolean(control.items);
+    // Keep the search field still while filtering, even in a short list.
+    if (isChoice) {
+      const rows = Math.min(8, Math.max(2, control.items.length));
+      menu.style.setProperty('--menu-height', (204 + 54 * rows) + 'px');
+    }
+    const title = control.title || 'Выберите сервер';
+    heading.textContent = title;
+    list.setAttribute('aria-label', title);
+    menu.classList.toggle('choice-menu', isChoice);
+    refresh.hidden = isChoice;
+    search.value = '';
+    search.placeholder = isChoice ? 'Поиск по списку' : control.manual ? 'Поиск или ручной ввод' : 'Название или номер';
+    search.setAttribute('aria-label', isChoice ? 'Поиск по списку' : 'Поиск сервера');
+    list.replaceChildren();
+    control.source?.setAttribute('aria-expanded', 'true');
+    showPanelDialog(menu, () => close());
+    draw(true);
+    if (!isChoice) load();
+  }
+
+  // Transient action lists return the original typed value, including the empty string.
+  function pick(title, items, {selected, decorate, source} = {}) {
+    return new Promise(resolve => open({title, items, selected, decorate, source, resolve}));
+  }
+
+  function setValue(button, value) {
+    const field = fields.get(button);
+    if (!field) return;
+    const item = field.items.find(entry => entry.value === String(value)) || field.items[0];
+    const label = item?.label ?? field.placeholder;
+    button.value = item?.value ?? '';
+    field.selected = button.value;
+    button.replaceChildren(part('span', 'server-name', label));
+    button.setAttribute('aria-label', field.title + ' · ' + label);
+    if (current === field) draw();
+  }
+
+  function setChoices(button, items, selected = button.value) {
+    let field = fields.get(button);
+    if (!field) {
+      field = {button, title: button.dataset.choice, placeholder: button.textContent.trim()};
+      fields.set(button, field);
+      button.onclick = () => open(field);
+    }
+    field.items = items.map(item => ({...item, value: String(item.value)}));
+    button.disabled = !items.length;
+    setValue(button, selected);
+  }
+
   function bind(button, {filter = false, manual = false, change = () => {}} = {}) {
     const control = {button, filter, manual, names: [], change};
     controls.push(control);
-    button.onclick = () => {
-      current = control;
-      search.value = '';
-      search.placeholder = manual ? 'Поиск или ручной ввод' : 'Название или номер';
-      list.replaceChildren();
-      button.setAttribute('aria-expanded', 'true');
-      showPanelDialog(menu, close);
-      draw(true);
-      load();
-    };
+    button.onclick = () => open(control);
     return (values, selected = button.value) => {
       const names = [...new Set(values.filter(Boolean))];
       const value = names.includes(selected) ? selected : filter || manual ? '' : names[0] || '';
@@ -197,6 +285,16 @@ function makeServerPicker(fetchOnline) {
     const option = event.target.closest('button');
     if (!option || !current) return;
     const control = current;
+    if (control.items) {
+      const item = control.items[Number(option.value)];
+      if (!item) return;
+      close(item.value);
+      if (control.button && control.button.value !== item.value) {
+        setValue(control.button, item.value);
+        control.button.dispatchEvent(new Event('change', {bubbles: true}));
+      }
+      return;
+    }
     control.button.value = option.value;
     paint(control);
     close();
@@ -218,7 +316,7 @@ function makeServerPicker(fetchOnline) {
     options[next]?.focus();
     if (next < 0) search.focus();
   };
-  menu.querySelector('[data-dismiss]').onclick = close;
+  menu.querySelector('[data-dismiss]').onclick = () => close();
   menu.oncancel = event => { event.preventDefault(); close(); };
   menu.onclick = event => {
     if (event.target !== menu) return;
@@ -227,7 +325,10 @@ function makeServerPicker(fetchOnline) {
   };
   refresh.onclick = () => load(true);
   return {
-    bind, load,
+    bind, load, setChoices, setValue, pick,
+    dismissWithin(element) {
+      if (current?.source && element.contains(current.source)) close();
+    },
     reset() {
       close();
       pending?.abort();
