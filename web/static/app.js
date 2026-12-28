@@ -55,6 +55,18 @@ async function request(path, body, signal) {
 
 const api = (path, body = {}, signal) => request('/api/' + path, body, signal);
 const getJSON = (path) => request(path);
+const settingPage = $('#setting-page');
+let settingsRequest = null;
+const serverPicker = makeServerPicker(signal => request('/api/online', undefined, signal));
+const setCreateServers = serverPicker.bind($('#c-server'));
+const setFilterServers = serverPicker.bind($('#server-filter'), {
+  filter: true,
+  change(value) {
+    S.serverFilter = value;
+    renderBots();
+    renderBulk();
+  },
+});
 const luaStudio = makeLuaStudio({ get: (path, signal) => request(path, undefined, signal), post: api });
 
 function esc(value) {
@@ -67,7 +79,7 @@ function toast(text, kind = '') {
   const el = document.createElement('div');
   el.className = 'toast ' + kind;
   el.textContent = text;
-  $('#toasts').appendChild(el);
+  $(settingPage.open ? '#setting-notices' : '#toasts').appendChild(el);
   setTimeout(() => el.remove(), 4000);
 }
 
@@ -202,6 +214,11 @@ async function showGate({ resume = false, message = '' } = {}) {
   renderCreateProxy();
   S.vpnRequest++;
   closeSheet();
+  if (settingPage.open) settingPage.close();
+  settingsRequest?.abort();
+  settingsRequest = null;
+  $('#ai-key').value = '';
+  serverPicker.reset();
   $('#app').hidden = true;
   $('#gate').hidden = false;
   setSelectMode(false);
@@ -367,7 +384,7 @@ async function onSwitchProject() {
     S.stateReady = false;
     setSelectMode(false);
     resetFilters();
-    if (S.config) S.config.active_project = key;
+    resetProjectServers(key);
     S.config = await getJSON('/api/config');
     fillForms();
     renderWho();
@@ -382,14 +399,19 @@ async function onSwitchProject() {
 
 /* ---------- формы ---------- */
 
+function resetProjectServers(key) {
+  serverPicker.reset();
+  if (S.config) {
+    S.config.active_project = key;
+    S.config.servers = [];
+  }
+}
+
 function fillForms() {
   const servers = (S.config && S.config.servers) || [];
   const tasks = S.config?.tasks || Object.keys(TASK_NAMES);
-  const serverSel = $('#c-server');
-  const server = serverSel.value;
-  serverSel.replaceChildren(...(servers.length ? servers.map(value => new Option(value, value))
-    : [new Option('Нет списка серверов', '')]));
-  if (servers.includes(server)) serverSel.value = server;
+  setCreateServers(servers);
+  if (S.view === 'create') serverPicker.load();
   for (const select of [$('#c-task'), $('#s-task')]) {
     const active = select.value;
     select.replaceChildren(...tasks.map(task => new Option(TASK_NAMES[task] || task, task)));
@@ -435,7 +457,7 @@ async function readState() {
         S.serverFilter = '';
         S.pendingBots.clear();
         closeSheet();
-        if (S.config) S.config.active_project = project.key;
+        resetProjectServers(project.key);
         try { S.config = await getJSON('/api/config'); } catch {}
         fillForms();
       }
@@ -555,14 +577,9 @@ function visibleBots() {
 }
 
 function fillServerFilter() {
-  const select = $('#server-filter');
   const servers = [...new Set(S.bots.map(bot => bot.server).filter(Boolean))].sort(russianOrder.compare);
-  const old = [...select.options].slice(1).map(option => option.value);
-  if (JSON.stringify(old) !== JSON.stringify(servers)) {
-    select.replaceChildren(new Option('Все серверы', ''), ...servers.map(server => new Option(server, server)));
-  }
   if (!servers.includes(S.serverFilter)) S.serverFilter = '';
-  select.value = S.serverFilter;
+  setFilterServers(servers, S.serverFilter);
 }
 
 function renderFilterControls() {
@@ -606,7 +623,7 @@ function resetFilters() {
   S.onlyFavorites = false;
   S.sort = 'status';
   $('#q').value = '';
-  $('#server-filter').value = '';
+  fillServerFilter();
   $('#sort-bots').value = S.sort;
   applyFilter('all');
 }
@@ -1460,7 +1477,7 @@ async function onCreate(event) {
   event.preventDefault();
   const form = event.currentTarget;
   const server = $('#c-server').value;
-  if (!server) return toast('В списке нет серверов', 'bad');
+  if (!server) return $('#c-server').click();
   const count = Number($('#c-count').value);
   if (!Number.isInteger(count) || count < 1 || count > 50) return toast('Укажи от 1 до 50 аккаунтов', 'bad');
   const proxy = S.createProxy.value;
@@ -1512,18 +1529,44 @@ async function onSettings(event) {
   }
 }
 
+function showSetting(button) {
+  $('#setting-title').textContent = $('strong', button).textContent;
+  for (const form of $$('form', settingPage)) {
+    form.hidden = form.id !== button.dataset.setting + '-form';
+  }
+  $('#setting-notices').replaceChildren();
+  showPanelDialog(settingPage, () => {
+    if ($('#sheet-wrap').open) closeSheet();
+    else settingPage.close();
+  });
+  settingPage.scrollTop = 0;
+}
+
 async function loadSettings() {
+  settingsRequest?.abort();
+  const controller = settingsRequest = new AbortController();
+  const status = $('#setting-status');
+  const retry = $('#setting-retry');
+  status.hidden = false;
+  status.textContent = 'Загружаем настройки…';
+  retry.hidden = true;
   try {
-    const response = await api('settings');
+    const response = await api('settings', {}, controller.signal);
     const result = response.result || {};
-    if (S.view !== 'more') return;
+    if (controller.signal.aborted || S.view !== 'more') return;
     if (result.base_password && document.activeElement !== $('#s-pass')) $('#s-pass').value = result.base_password;
     if (result.default_task && document.activeElement !== $('#s-task')) $('#s-task').value = result.default_task;
     renderCaptchaSettings(result.captcha_ai || {});
     renderAdSettings(result.ad || {});
     renderIceSettings(result.ice || {});
+    status.hidden = true;
   } catch (error) {
-    fail(error);
+    if (controller.signal.aborted || S.view !== 'more') return;
+    status.textContent = 'Не удалось загрузить настройки. ' + error.message;
+    retry.hidden = false;
+    if (!settingPage.open) fail(error);
+  } finally {
+    if (controller === settingsRequest) settingsRequest = null;
   }
 }
 
@@ -1701,12 +1744,16 @@ function showView(name) {
     window.scrollTo({ top: 0 });
     if (name === 'accounts') renderBots();
     if (name === 'proxy') loadVpn();
+    if (name === 'create') serverPicker.load();
     if (name === 'more') loadSettings();
     if (name === 'lua') luaStudio.open();
   }
 }
 
 function wire() {
+  for (const button of $$('[data-setting]')) button.onclick = () => showSetting(button);
+  $('#setting-back').onclick = () => settingPage.close();
+  $('#setting-retry').onclick = loadSettings;
   $('#ad-form').onsubmit = onAdSettings;
   $('#ad-messages').oninput = renderAdCount;
   $('#ice-form').onsubmit = onIceSettings;
@@ -1761,7 +1808,6 @@ function wire() {
   }
 
   $('#q').oninput = event => { S.query = event.target.value.trim(); renderBots(); renderBulk(); };
-  $('#server-filter').onchange = event => { S.serverFilter = event.target.value; renderBots(); renderBulk(); };
   $('#sort-bots').onchange = event => { S.sort = event.target.value; renderBots(); };
   $('#status-filter').onchange = event => applyFilter(event.target.value);
   $('#filter-toggle').onclick = event => {

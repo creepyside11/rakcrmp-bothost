@@ -6,9 +6,25 @@ let accountLink = new URLSearchParams(location.search);
 let sessionToken = null;
 const strip=s=>String(s??'').replace(/\{[0-9a-fA-F]{6}\}/g,'');
 function toast(msg){$('toast').textContent=msg;$('toast').classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>$('toast').classList.remove('show'),3500)}
-async function api(path,data){const opt={credentials:'same-origin',headers:{}};if(sessionToken)opt.headers['X-Rak-Token']=sessionToken;if(data!==undefined){opt.method='POST';opt.headers['Content-Type']='application/json';opt.body=JSON.stringify(data)}const r=await fetch('/api/'+path,opt);let body;try{body=await r.json()}catch{throw Error('Неверный ответ панели')}if(!r.ok)throw Error(body.error||'Ошибка панели');return body.result??body}
+async function api(path,data,signal){const opt={signal,credentials:'same-origin',headers:{}};if(sessionToken)opt.headers['X-Rak-Token']=sessionToken;if(data!==undefined){opt.method='POST';opt.headers['Content-Type']='application/json';opt.body=JSON.stringify(data)}const r=await fetch('/api/'+path,opt);let body;try{body=await r.json()}catch{throw Error('Неверный ответ панели')}if(!r.ok)throw Error(body.error||'Ошибка панели');return body.result??body}
+const serverPicker = makeServerPicker(signal => api('online', undefined, signal));
+const setManualServers = serverPicker.bind($('server'), {manual: true});
+let serverProject;
+document.querySelector('.manual-add').addEventListener('toggle', event => {
+  if (!event.currentTarget.open) return;
+  serverPicker.load();
+  const project = serverProject;
+  api('config').then(config => {
+    if (project === serverProject && !$('server').value) setManualServers(config.servers || []);
+  }).catch(() => { /* Online results and manual entry still work. */ });
+});
+
 async function loadAccounts() {
   const state = await api('state');
+  if (state.project?.key !== serverProject) {
+    serverProject = state.project?.key;
+    serverPicker.reset();
+  }
   $('bridge').textContent = state.live ? 'Мост подключён' : 'Мост не отвечает';
   $('bridge').closest('.live').classList.toggle('dead', !state.live);
   const select = $('account');
@@ -151,7 +167,21 @@ $('send').onsubmit = async event => {
     poll();
   }
 };
-$('add').onsubmit=async e=>{e.preventDefault();try{const b=await api('add',{server:$('server').value,nickname:$('nickname').value,password:$('game-password').value,task:'stop'});$('game-password').value='';toast('Аккаунт добавлен');await loadAccounts();$('account').value=String(b.id);$('account').dispatchEvent(new Event('change'))}catch(err){toast(err.message)}};
+$('add').onsubmit = async event => {
+  event.preventDefault();
+  const server = $('server').value;
+  if (!server) return $('server').click();
+  try {
+    const bot = await api('add', {
+      server, nickname: $('nickname').value, password: $('game-password').value, task: 'stop',
+    });
+    $('game-password').value = '';
+    toast('Аккаунт добавлен');
+    await loadAccounts();
+    $('account').value = String(bot.id);
+    $('account').dispatchEvent(new Event('change'));
+  } catch (error) { toast(error.message); }
+};
 
 async function restoreSession() {
   const telegram = window.Telegram?.WebApp;

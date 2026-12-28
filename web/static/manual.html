@@ -8,10 +8,11 @@
   <title>Ручное управление · RakCRMP</title>
   <link rel="icon" href="/logo.svg?v=rak-1" type="image/svg+xml">
   <link rel="preload" href="/brand/inter-tight.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/style.css?v=rak-1">
+  <link rel="stylesheet" href="/style.css?v=rak-2">
   <link rel="stylesheet" href="/manual.css?v=rak-1">
+  <script defer src="/server-picker.js?v=rak-2"></script>
   <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
-  <script src="/manual.js?v=rak-1" defer></script>
+  <script src="/manual.js?v=rak-2" defer></script>
 </head>
 <body>
   <div id="gate" class="gate">
@@ -66,7 +67,7 @@
           <details class="manual-add">
             <summary>Добавить аккаунт</summary>
             <form id="add" class="form">
-              <label class="fld"><span>Сервер</span><input id="server" placeholder="Например, SURGUT" required></label>
+              <div class="fld"><label for="server">Сервер</label><button type="button" class="server-trigger" id="server" aria-haspopup="dialog" aria-controls="server-menu" aria-expanded="false" aria-label="Сервер">Выбрать сервер</button></div>
               <label class="fld"><span>Ник</span><input id="nickname" placeholder="Имя_Фамилия" maxlength="24" required autocomplete="off"></label>
               <label class="fld"><span>Пароль игры</span><input id="game-password" type="password" required autocomplete="new-password"></label>
               <button type="submit" class="btn">Добавить аккаунт</button>

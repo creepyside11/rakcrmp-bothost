@@ -8,11 +8,12 @@
   <title>Панель управления · RakCRMP</title>
   <link rel="icon" href="/logo.svg?v=rak-1" type="image/svg+xml">
   <link rel="preload" href="/brand/inter-tight.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/style.css?v=rak-1">
+  <link rel="stylesheet" href="/style.css?v=rak-2">
+  <script defer src="/server-picker.js?v=rak-2"></script>
   <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
   <link rel="stylesheet" href="/lua-studio.css?v=rak-1">
   <script src="/lua-studio.js?v=rak-1" defer></script>
-  <script src="/app.js?v=rak-1" defer></script>
+  <script src="/app.js?v=rak-2" defer></script>
 </head>
 <body>
   <svg width="0" height="0" aria-hidden="true" style="position:absolute">
@@ -103,7 +104,7 @@
           </div>
           <div class="list-tools account-tools">
             <label class="search-wrap"><span class="search-mark" aria-hidden="true"></span><input id="q" type="search" aria-label="Поиск аккаунтов по нику, серверу и задаче" placeholder="Найти аккаунт" autocomplete="off"></label>
-            <label class="server-quick"><select id="server-filter" aria-label="Сервер аккаунтов"><option value="">Все серверы</option></select></label>
+            <button type="button" class="server-trigger" id="server-filter" aria-haspopup="dialog" aria-controls="server-menu" aria-expanded="false" aria-label="Сервер аккаунтов">Все серверы</button>
             <button type="button" class="btn filter-toggle" id="filter-toggle" aria-expanded="false" aria-controls="account-filters"><svg class="nav-glyph" aria-hidden="true"><use href="#nav-settings"/></svg> Фильтры <span id="filter-count" class="filter-count" hidden></span></button>
             <button type="button" class="icon pin" id="only-favorites" aria-pressed="false" aria-label="Только избранные" title="Только избранные">☆</button>
           </div>
@@ -178,7 +179,7 @@
         </div>
         <form class="card form edit-form" id="create-form">
           <div class="two">
-            <label class="fld"><span>Сервер</span><select id="c-server" required></select></label>
+            <div class="fld"><label for="c-server">Сервер</label><button type="button" class="server-trigger" id="c-server" aria-haspopup="dialog" aria-controls="server-menu" aria-expanded="false" aria-label="Сервер">Выбрать сервер</button></div>
             <label class="fld"><span>Задача</span><select id="c-task"></select></label>
           </div>
           <div class="two">
@@ -278,6 +279,21 @@
           </div>
         </div>
         <div class="settings-grid">
+          <section class="card setting-links" aria-labelledby="scenarios">
+            <h2 id="scenarios">Настройки задач</h2>
+            <button type="button" class="setting-link" data-setting="captcha" aria-haspopup="dialog" aria-controls="setting-page">
+              <svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="4"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/><rect x="9" y="9" width="6" height="6" rx="1"/></svg>
+              <span><strong>Капча ИИ</strong><small>Модель, API-токен и ручной ввод</small></span>
+            </button>
+            <button type="button" class="setting-link" data-setting="ice" aria-haspopup="dialog" aria-controls="setting-page">
+              <svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M3.3 7l17.4 10M3.3 17 20.7 7M9 4l3 3 3-3M9 20l3-3 3 3M4 10l4-1-1-4m10 14-1-4 4-1M4 14l4 1-1 4M17 5l-1 4 4 1"/></svg>
+              <span><strong>Ледяные мосты</strong><small>Задержки и время в пути</small></span>
+            </button>
+            <button type="button" class="setting-link" data-setting="ad" aria-haspopup="dialog" aria-controls="setting-page">
+              <svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4a1 1 0 0 0 1 1h5l10 4V5L9 9H4a1 1 0 0 0-1 1Zm6-1v6m-4 0 2 6h4l-2-6m13-5v4"/></svg>
+              <span><strong>Реклама в общем чате</strong><small>Сообщения и интервалы</small></span>
+            </button>
+          </section>
           <div class="card form">
             <h2>Игровой проект</h2>
             <label class="fld"><span>Активный проект</span><select id="p-project"></select></label>
@@ -289,48 +305,6 @@
             <label class="fld"><span>Базовый пароль</span><input id="s-pass" type="password" autocomplete="new-password"></label>
             <label class="fld"><span>Задача по умолчанию</span><select id="s-task"></select></label>
             <button class="btn btn-solid" type="submit">Сохранить</button>
-          </form>
-          <form class="card form" id="ad-form">
-            <h2>Реклама в общем чате</h2>
-            <label class="fld"><span>Пул сообщений <small>по одному в строке</small></span>
-              <textarea id="ad-messages" rows="6" spellcheck="true" placeholder="Купи слона&#10;Продаю аккаунты&#10;Пиши в личку"></textarea>
-            </label>
-            <p class="hint" id="ad-count">Пул пуст — реклама не пойдёт.</p>
-            <label class="fld"><span>Пауза после входа, сек</span><input id="ad-delay" type="number" min="0" max="3600" step="1" value="20" inputmode="numeric"></label>
-            <label class="fld"><span>Промежуток между сообщениями, сек</span><input id="ad-interval" type="number" min="5" max="3600" step="1" value="20" inputmode="numeric"></label>
-            <p class="hint">Из пула каждый раз берётся одно случайное сообщение, подряд одно и то же не повторяется. Настройка общая для всех аккаунтов с задачей «Реклама»; сами аккаунты — в общем списке, режим у них закреплён.</p>
-            <button class="btn btn-solid" type="submit">Сохранить рекламу</button>
-          </form>
-          <form class="card form" id="ice-form">
-            <h2>Ледяные мосты</h2>
-            <p class="hint" id="ice-geometry">Считаю расстояния…</p>
-            <label class="fld"><span>Задержка до чекпоинта, сек</span><input id="ice-delay-checkpoint" type="number" min="0" max="600" step="0.5" value="5" inputmode="decimal"></label>
-            <label class="fld"><span>Задержка после чекпоинта, сек</span><input id="ice-delay-finish" type="number" min="0" max="600" step="0.5" value="10" inputmode="decimal"></label>
-            <p class="hint" id="ice-plan">—</p>
-            <p class="hint">Задержка — это не «успеть к секунде», а «столько подождать и начать перемещение». Время самого перемещения считается по расстоянию: скорость бега постоянная, поэтому оно выше и не меняется. Настройка общая для всех аккаунтов с задачей «Ледяные мосты» и подхватывается перед каждым забегом, перезапускать не нужно.</p>
-            <button class="btn btn-solid" type="submit">Сохранить мосты</button>
-          </form>
-          <form class="card form" id="captcha-form">
-            <h2>Капча ИИ · медиа</h2>
-            <label class="fld"><span>Base URL</span><input id="ai-url" type="url" inputmode="url" placeholder="https://api.openai.com/v1" autocomplete="off" spellcheck="false"></label>
-            <label class="fld"><span>API-токен</span><input id="ai-key" type="password" autocomplete="new-password" spellcheck="false" placeholder="сохранённый токен не показывается"></label>
-            <label class="fld"><span>ID модели с поддержкой изображений</span><input id="ai-model" placeholder="gpt-4o-mini" autocomplete="off" spellcheck="false"></label>
-            <label class="fld fld-check"><input id="ai-enabled" type="checkbox"><span>Распознавать капчу через ИИ</span></label>
-            <label class="fld fld-check"><input id="ai-media" type="checkbox"><span>Отправлять картинку модели (медиа)</span></label>
-            <label class="fld"><span>Ручной ввод в Telegram</span>
-              <select id="ai-manual">
-                <option value="off">Выключен — только ИИ</option>
-                <option value="fallback">При ошибке ИИ — спросить меня</option>
-                <option value="always">Всегда спрашивать меня</option>
-              </select>
-            </label>
-            <p class="hint">В ручном режиме бот присылает картинку в чат: ответь сообщением, и он вставит текст в игру. При «при ошибке» это происходит после 503, лимита или пустого ответа модели.</p>
-            <p class="hint" id="ai-key-state">Токен не задан.</p>
-            <p class="hint">Одна настройка на бота: ферма, шахта и капча-картинка используют её сразу, без перезапуска. Токен в ответах панели не отдаётся.</p>
-            <div class="btn-row">
-              <button class="btn btn-solid" type="submit">Сохранить ИИ</button>
-              <button class="btn btn-danger" type="button" id="ai-clear-key">Стереть токен</button>
-            </div>
           </form>
           <div class="card form">
             <h2>Доступ</h2>
@@ -360,6 +334,8 @@
       <details open>
         <summary><time datetime="2026-12-28">28 декабря 2026</time>Новый интерфейс RakCRMP</summary>
         <ul>
+          <li>Настройки капчи ИИ, ледяных мостов и рекламы открываются на весь экран.</li>
+          <li>В меню выбора сервера появились поиск и количество игроков онлайн.</li>
           <li>На компьютере разделы теперь в верхней панели, на телефоне — в нижнем меню.</li>
           <li>Нажмите на счётчик статуса, чтобы отфильтровать аккаунты. В режиме «Списком» на экране помещается больше записей.</li>
           <li>Обновили вход, карточки аккаунтов, студию Lua и ручное управление.</li>
@@ -407,6 +383,60 @@
     </div>
   </template>
 
+  <dialog id="setting-page" aria-labelledby="setting-title">
+    <header class="setting-header">
+      <button type="button" class="setting-back" id="setting-back" autofocus>
+        <svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="m10 5-7 7 7 7M3 12h18"/></svg>
+        Настройки
+      </button>
+      <img class="wordmark" src="/brand/wordmark.svg" width="145" height="23" alt="RakCRMP">
+    </header>
+    <div class="setting-body">
+      <h1 id="setting-title"></h1>
+      <p class="hint" id="setting-status" role="status" hidden></p>
+      <button type="button" class="btn" id="setting-retry" hidden>Повторить загрузку</button>
+      <form class="card form" id="ad-form" aria-labelledby="setting-title" hidden>
+        <label class="fld"><span>Пул сообщений <small>по одному в строке</small></span>
+          <textarea id="ad-messages" rows="6" spellcheck="true" placeholder="По одному сообщению в каждой строке"></textarea>
+        </label>
+        <p class="hint" id="ad-count">Пул пуст — реклама не пойдёт.</p>
+        <label class="fld"><span>Пауза после входа, сек</span><input id="ad-delay" type="number" min="0" max="3600" step="1" value="20" inputmode="numeric"></label>
+        <label class="fld"><span>Промежуток между сообщениями, сек</span><input id="ad-interval" type="number" min="5" max="3600" step="1" value="20" inputmode="numeric"></label>
+        <p class="hint">Настройки общие для всех аккаунтов с задачей «Реклама». Если сообщений несколько, одно и то же не повторяется дважды подряд.</p>
+        <button class="btn btn-solid" type="submit">Сохранить рекламу</button>
+      </form>
+      <form class="card form" id="ice-form" aria-labelledby="setting-title" hidden>
+        <p class="hint" id="ice-geometry">Считаю расстояния…</p>
+        <label class="fld"><span>Задержка до чекпоинта, сек</span><input id="ice-delay-checkpoint" type="number" min="0" max="600" step="0.5" value="5" inputmode="decimal"></label>
+        <label class="fld"><span>Задержка после чекпоинта, сек</span><input id="ice-delay-finish" type="number" min="0" max="600" step="0.5" value="10" inputmode="decimal"></label>
+        <p class="hint" id="ice-plan">—</p>
+        <p class="hint">Перед каждым отрезком персонаж ждёт указанное время. Скорость бега остаётся прежней. Изменения применятся ко всем аккаунтам с этой задачей со следующего забега.</p>
+        <button class="btn btn-solid" type="submit">Сохранить мосты</button>
+      </form>
+      <form class="card form" id="captcha-form" aria-labelledby="setting-title" hidden>
+        <label class="fld"><span>Base URL</span><input id="ai-url" type="url" inputmode="url" placeholder="https://api.openai.com/v1" autocomplete="off" spellcheck="false"></label>
+        <label class="fld"><span>API-токен</span><input id="ai-key" type="password" autocomplete="new-password" spellcheck="false" placeholder="сохранённый токен не показывается"></label>
+        <label class="fld"><span>ID модели с поддержкой изображений</span><input id="ai-model" placeholder="gpt-4o-mini" autocomplete="off" spellcheck="false"></label>
+        <label class="fld fld-check"><input id="ai-enabled" type="checkbox"><span>Распознавать капчу через ИИ</span></label>
+        <label class="fld fld-check"><input id="ai-media" type="checkbox"><span>Отправлять картинку модели (медиа)</span></label>
+        <label class="fld"><span>Ручной ввод в Telegram</span>
+          <select id="ai-manual">
+            <option value="off">Выключен — только ИИ</option>
+            <option value="fallback">При ошибке ИИ — спросить меня</option>
+            <option value="always">Всегда спрашивать меня</option>
+          </select>
+        </label>
+        <p class="hint">В ручном режиме бот пришлёт картинку в Telegram. Отправьте ответ в чат. В режиме «При ошибке ИИ» запрос придёт только при сбое распознавания.</p>
+        <p class="hint" id="ai-key-state">Токен не задан.</p>
+        <p class="hint">Настройки применяются сразу для всех аккаунтов. Панель показывает только последние символы токена.</p>
+        <div class="btn-row">
+          <button class="btn btn-solid" type="submit">Сохранить настройки</button>
+          <button class="btn btn-danger" type="button" id="ai-clear-key">Стереть токен</button>
+        </div>
+      </form>
+    </div>
+    <div class="toasts" id="setting-notices" role="status" aria-live="polite"></div>
+  </dialog>
   <dialog class="sheet-wrap" id="sheet-wrap" aria-labelledby="sheet-title"><div class="sheet" id="sheet"></div></dialog>
   <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
 </body>
