@@ -52,7 +52,9 @@ def _ensure_dirs() -> None:
 
 def _write_atomic(path: str, payload: dict) -> None:
     tmp = f"{path}.tmp.{os.getpid()}"
-    with open(tmp, "w", encoding="utf-8") as fh:
+    # Commands may contain an account password. Keep the queue owner-only.
+    with open(tmp, "w", encoding="utf-8",
+              opener=lambda name, flags: os.open(name, flags, 0o600)) as fh:
         json.dump(payload, fh, ensure_ascii=False)
     os.replace(tmp, path)
 
@@ -246,6 +248,14 @@ class WebBridge:
 
     def _cmd_list(self, args):
         return {"bots": self._bots_payload(), "project": self._project_payload()}
+
+    def _cmd_api_v1(self, args):
+        from logic.integration_api import execute, ApiError
+
+        try:
+            return execute(self, args)
+        except ApiError as exc:
+            return {"error": str(exc), "code": exc.code, "status": exc.status}
 
     def _cmd_account_logs(self, args):
         from logic import account_log

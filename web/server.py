@@ -43,7 +43,7 @@ if ROOT not in sys.path:
 from logic import system_resources, web_bridge  # noqa: E402
 from web.auth import Auth  # noqa: E402
 from web.lua_studio import LuaStudio, MAX_BODY as MAX_STUDIO_BODY, StudioError  # noqa: E402
-from web import tg_auth  # noqa: E402
+from web import integration, tg_auth  # noqa: E402
 from web import license as license_check  # noqa: E402
 
 STATIC_DIR = os.path.join(HERE, "static")
@@ -92,6 +92,7 @@ class App:
         self.hosted = hosted
         self.password_login = password_login
         self.lua_studio = LuaStudio()
+        self.api_creation = threading.Lock()
         # Разрешённые попытки входа: без этого пароль можно перебирать.
         self._attempts: dict[str, list[float]] = {}
         self._lock = threading.Lock()
@@ -232,6 +233,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]
+        if path.startswith(("/api/v1/", "/api/access-key")):
+            return integration.handle(self, path)
         if path == "/health":
             try:
                 ready = time.time() - os.stat(web_bridge.STATE_FILE).st_mtime < 30
@@ -290,6 +293,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         path = self.path.split("?", 1)[0]
         ip = self.client_address[0]
+        if path.startswith(("/api/v1/", "/api/access-key")):
+            return integration.handle(self, path)
 
         if path == "/api/lua-studio" or path.startswith("/api/lua-studio/"):
             self._studio(path)

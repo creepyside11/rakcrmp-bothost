@@ -358,7 +358,9 @@ def find_server(query, project=None):
     if num_match:
         target_id = int(num_match.group())
         for s in servers:
-            if s.get("id") == target_id:
+            # Some project feeds encode the numeric ID as a string, e.g. "01".
+            server_id = str(s.get("id", "")).strip()
+            if server_id.isdecimal() and int(server_id) == target_id:
                 return s
 
     # 2. Очищенный поиск по названию (без слова "сервер" и спецсимволов)

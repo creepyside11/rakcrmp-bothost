@@ -21,6 +21,7 @@ import json
 import os
 import secrets
 import string
+import tempfile
 import threading
 import time
 from runtime_paths import state_path
@@ -75,12 +76,18 @@ class Auth:
         except Exception:
             self._data = {}
 
-    def _save(self) -> None:
-        os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        tmp = f"{self.path}.tmp.{os.getpid()}"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(self._data, fh, ensure_ascii=False, indent=2)
-        os.replace(tmp, self.path)
+    def _save(self, data: dict) -> None:
+        directory = os.path.dirname(self.path) or "."
+        os.makedirs(directory, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=directory, prefix=".auth-")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(data, fh, ensure_ascii=False, indent=2)
+            os.replace(tmp, self.path)
+            self._data = data
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
 
     @property
     def configured(self) -> bool:
@@ -103,17 +110,49 @@ class Auth:
         salt = secrets.token_hex(16)
         digest = _hash(password, salt, ITERATIONS)
         with self._lock:
-            self._data = {
+            self._save({
                 "login": login,
                 "salt": salt,
                 "hash": digest,
                 "iterations": ITERATIONS,
                 "created_at": time.time(),
-            }
-            self._save()
+            })
             # Все старые сессии недействительны: пароль сменился.
             self._sessions.clear()
         return login, password
+
+    # One integration key per panel. Resetting the panel login also invalidates it.
+    def api_key_info(self) -> dict | None:
+        with self._lock:
+            entry = self._data.get("api_key")
+            return {k: entry[k] for k in ("id", "suffix", "created_at")} if entry else None
+
+    def change_api_key(self, expected: str | None, *, revoke: bool = False) -> dict:
+        with self._lock:
+            current = self._data.get("api_key", {}).get("id")
+            if expected != current or (revoke and not current):
+                raise ValueError("Ключ уже изменён. Обновите сведения о ключе.")
+            data = self._data.copy()
+            if revoke:
+                del data["api_key"]
+                self._save(data)
+                return {"key": None}
+            secret = "rak_" + secrets.token_urlsafe(32)
+            data["api_key"] = {
+                "id": secrets.token_hex(12), "suffix": secret[-4:],
+                "created_at": int(time.time()),
+                "digest": hashlib.sha256(secret.encode()).hexdigest(),
+            }
+            self._save(data)
+            return {"key": self.api_key_info(), "secret": secret}
+
+    def check_api_key(self, secret: str) -> bool:
+        if not secret.startswith("rak_") or len(secret) != 47:
+            return False
+        with self._lock:
+            digest = self._data.get("api_key", {}).get("digest", "")
+            return bool(digest) and hmac.compare_digest(
+                digest, hashlib.sha256(secret.encode()).hexdigest())
 
     # --- проверка ---
 

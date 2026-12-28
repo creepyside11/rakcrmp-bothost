@@ -438,7 +438,7 @@ button.stat::after {
   content: ""; flex: none; width: 8px; height: 8px; margin: 0 4px 0 auto;
   border: solid var(--mute); border-width: 0 2px 2px 0; transform: rotate(-45deg);
 }
-#setting-page {
+#setting-page, #docs-dialog {
   position: fixed; inset: 0; margin: 0; padding: 0; border: 0;
   width: 100%; height: 100vh; height: 100dvh; max-width: none; max-height: none;
   color: var(--ink); background: var(--bg); overflow: auto; overscroll-behavior: contain;
@@ -461,7 +461,29 @@ button.stat::after {
 #setting-page[data-section="ice"] { --setting-art: url("/art/panel/ice.webp"); }
 #setting-page[data-section="ad"] { --setting-art: url("/art/panel/ad.webp"); }
 #setting-page[data-section="resources"] { --setting-art: url("/art/panel/resources.webp"); }
-#setting-page[data-section="resources"] :is(#setting-status,#setting-retry) { display: none; }
+#setting-page[data-section="api"] { --setting-art: url("/art/panel/api.webp"); }
+#setting-page:is([data-section="resources"],[data-section="api"]) :is(#setting-status,#setting-retry) { display: none; }
+#docs-dialog[open] { display: grid; grid-template-rows: auto minmax(0,1fr); overflow: hidden; }
+#docs-frame { width: 100%; height: 100%; border: 0; padding-bottom: var(--safe-bottom); }
+.api-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.api-title h2 { font-size: 22px; }
+.api-title code, #api-badge { font-size: 13px; font-weight: 650; color: var(--dim); }
+#api-badge { border-radius: 20px; padding: 5px 12px; background: var(--bg); }
+#api-badge.active { background: #e7f8ef; color: var(--ok); }
+#api-base, #api-secret {
+  font: 500 15px/1.5 var(--mono); word-break: break-all; width: 100%;
+  padding: 12px 14px; border-radius: 12px; background: var(--bg); user-select: text;
+}
+#api-base { margin-top: -10px; }
+#api-secret { min-height: 100px; height: auto; border: 1px solid var(--border); resize: vertical; }
+#api-actions:has(> :not([hidden])) { margin-top: 2px; }
+#api-state { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+#api-state.error { color: var(--bad); }
+@media (max-width: 420px) {
+  #docs-dialog .setting-header { font-size: 14px; }
+  #docs-dialog .btn { font-size: 13px; padding: 8px; }
+  #api-secret { min-height: 119px; }
+}
 .setting-heading {
   display: grid; grid-template-columns: minmax(0,1fr) 35%; gap: 12px;
   align-items: center; margin-bottom: clamp(16px,3vw,24px);

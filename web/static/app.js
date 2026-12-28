@@ -206,6 +206,7 @@ async function showGate({ resume = false, message = '' } = {}) {
   S.vpnRequest++;
   closeSheet();
   if (settingPage.open) settingPage.close();
+  showApi(false);
   settingsRequest?.abort();
   settingsRequest = null;
   $('#ai-key').value = '';
@@ -1608,6 +1609,115 @@ function makeResourceMonitor() {
   };
 }
 
+function makeApiPanel() {
+  const panel = $('#api-panel');
+  const state = $('#api-state');
+  const badge = $('#api-badge');
+  const secret = $('#api-secret');
+  const docs = $('#docs-dialog');
+  const frame = $('#docs-frame');
+  const actions = ['create', 'rotate', 'revoke', 'retry'];
+  let key = null;
+  let pending = null;
+
+  function forget() {
+    secret.value = '';
+    $('#api-once').hidden = true;
+  }
+
+  function clear() {
+    pending?.abort();
+    pending = null;
+    key = null;
+    forget();
+    if (docs.open) docs.close();
+    badge.hidden = true;
+    for (const action of actions) $('#api-' + action).hidden = true;
+  }
+
+  async function update(action = '') {
+    if (pending || panel.hidden || !settingPage.open) return;
+    const controller = pending = new AbortController();
+    const id = key?.id;
+    const body = !action ? undefined : action === 'create' ? {} : {id};
+    state.classList.remove('error');
+    state.textContent = action ? 'Обновляем ключ…' : 'Проверяем доступ…';
+    for (const name of actions) $('#api-' + name).hidden = true;
+    badge.hidden = true;
+    forget();
+    try {
+      const result = await request('/api/access-key' + (action ? '/' + action : ''), body, controller.signal);
+      if (pending !== controller || !settingPage.open || panel.hidden) return;
+      if (!result.ok || !('key' in result)) throw new Error('Не удалось проверить ключ.');
+      key = result.key;
+      badge.hidden = false;
+      badge.classList.toggle('active', !!key);
+      badge.textContent = key ? 'Активен' : 'Нет ключа';
+      state.textContent = key
+        ? 'rak_••••' + key.suffix + ' · Создан ' + new Date(key.created_at * 1000).toLocaleString('ru')
+        : action === 'revoke' ? 'Ключ отозван. Доступ по нему закрыт.' : 'Создайте ключ для своего приложения.';
+      $('#api-create').hidden = !!key;
+      $('#api-rotate').hidden = $('#api-revoke').hidden = !key;
+      if (result.secret) {
+        secret.value = result.secret;
+        $('#api-once').hidden = false;
+        $('#api-copy').focus();
+      }
+    } catch (error) {
+      if (pending !== controller) return;
+      if (error.status === 401) return showGate({message: 'Сеанс завершён. Войди снова.'});
+      state.classList.add('error');
+      state.textContent = error.message + (action ? ' Проверьте статус перед повтором.' : '');
+      $('#api-retry').hidden = false;
+    } finally {
+      if (pending === controller) pending = null;
+    }
+  }
+
+  async function confirmChange(action) {
+    const current = key;
+    const label = action === 'rotate' ? 'Перевыпустить ключ' : 'Отозвать ключ';
+    const confirmed = await choose(label + '?', [{value: true, label}], {
+      hint: 'Текущий ключ сразу перестанет работать во всех подключённых приложениях.',
+    });
+    if (confirmed && current && key === current) await update(action);
+  }
+
+  $('#api-create').onclick = () => update('create');
+  $('#api-retry').onclick = () => update();
+  $('#api-rotate').onclick = () => confirmChange('rotate');
+  $('#api-revoke').onclick = () => confirmChange('revoke');
+  $('#api-hide').onclick = () => { forget(); $('#api-rotate').focus(); };
+  $('#api-copy').onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(secret.value);
+      good('Ключ скопирован');
+    } catch {
+      secret.focus();
+      secret.select();
+      toast('Ключ выделен. Скопируйте его вручную.');
+    }
+  };
+  $('#api-docs').onclick = () => {
+    frame.src = '/api-docs.html';
+    showPanelDialog(docs);
+  };
+  $('#docs-back').onclick = () => docs.close();
+  docs.addEventListener('close', () => { if (!docs.open) frame.removeAttribute('src'); });
+  settingPage.addEventListener('close', () => { if (!settingPage.open) clear(); });
+  window.addEventListener('pagehide', forget);
+  return show => {
+    clear();
+    panel.hidden = !show;
+    if (show) {
+      $('#api-base').textContent = location.origin + '/api/v1';
+      update();
+    }
+  };
+}
+
+const showApi = makeApiPanel();
+
 const showResources = makeResourceMonitor();
 
 function showSetting(button) {
@@ -1619,6 +1729,7 @@ function showSetting(button) {
   $('#setting-notices').replaceChildren();
   showPanelDialog(settingPage);
   showResources(button.dataset.setting === 'resources');
+  showApi(button.dataset.setting === 'api');
   settingPage.scrollTop = 0;
 }
 

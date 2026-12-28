@@ -8,12 +8,12 @@
   <title>Панель управления · RakCRMP</title>
   <link rel="icon" href="/logo.svg?v=rak-1" type="image/svg+xml">
   <link rel="preload" href="/brand/inter-tight.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/style.css?v=rak-3">
+  <link rel="stylesheet" href="/style.css?v=rak-4">
   <script defer src="/server-picker.js?v=rak-3"></script>
   <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
   <link rel="stylesheet" href="/lua-studio.css?v=rak-3">
   <script src="/lua-studio.js?v=rak-3" defer></script>
-  <script src="/app.js?v=rak-3" defer></script>
+  <script src="/app.js?v=rak-4" defer></script>
 </head>
 <body>
   <svg width="0" height="0" aria-hidden="true" style="position:absolute">
@@ -270,6 +270,10 @@
         <div class="settings-grid">
           <section class="card setting-links" aria-labelledby="scenarios">
             <h2 id="scenarios">Разделы настроек</h2>
+            <button type="button" class="setting-link" data-setting="api" aria-haspopup="dialog" aria-controls="setting-page">
+              <svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7-5 5 5 5m10-10 5 5-5 5m-3-14-4 18"/></svg>
+              <span><strong>API и интеграции</strong><small>Ключ доступа и документация</small></span>
+            </button>
             <button type="button" class="setting-link" data-setting="resources" aria-haspopup="dialog" aria-controls="setting-page">
               <svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18a10 10 0 1 1 18 0H3Z M12 14l5-6 M5 12h2 M12 5v2 M17 12h2"/><circle cx="12" cy="14" r="1.5"/></svg>
               <span><strong>Ресурсы сервера</strong><small>Нагрузка CPU, оперативная память и диск</small></span>
@@ -327,6 +331,7 @@
       <details open>
         <summary><time datetime="2026-12-28">28 декабря 2026</time>Новый интерфейс RakCRMP</summary>
         <ul>
+          <li>В разделе «API и интеграции» можно создать ключ и открыть справочник запросов.</li>
           <li>В настройках можно проверить загрузку процессора, памяти и диска сервера.</li>
           <li>У разделов появились свои иллюстрации, а у списков выбора — поиск и прокрутка.</li>
           <li>Настройки капчи ИИ, ледяных мостов и рекламы открываются на весь экран.</li>
@@ -388,6 +393,34 @@
     </header>
     <div class="setting-body">
       <div class="setting-heading"><h1 id="setting-title"></h1></div>
+      <div id="api-panel" class="form" hidden>
+        <section class="card form">
+          <div class="api-title"><h2>Ключ доступа</h2><span id="api-badge" hidden></span></div>
+          <p class="hint">Один ключ на всю панель. С ним можно добавлять аккаунты, управлять ботами активного проекта, читать их логи и проверять онлайн.</p>
+          <p class="hint" id="api-state" role="status"></p>
+          <div id="api-once" class="form" hidden>
+            <label class="fld"><span>Сохраните ключ сейчас. После закрытия он будет скрыт.</span>
+              <textarea readonly rows="2" id="api-secret" autocomplete="off" spellcheck="false" autocapitalize="off"></textarea>
+            </label>
+            <div class="btn-row">
+              <button type="button" class="btn btn-solid" id="api-copy">Скопировать ключ</button>
+              <button type="button" class="btn" id="api-hide">Скрыть ключ</button>
+            </div>
+          </div>
+          <div class="btn-row" id="api-actions">
+            <button type="button" class="btn btn-solid" id="api-create" hidden>Создать API-ключ</button>
+            <button type="button" class="btn" id="api-rotate" hidden>Перевыпустить ключ</button>
+            <button type="button" class="btn btn-danger" id="api-revoke" hidden>Отозвать ключ</button>
+            <button type="button" class="btn" id="api-retry" hidden>Обновить статус</button>
+          </div>
+        </section>
+        <section class="card form">
+          <div class="api-title"><h2>Документация</h2><code>REST · v1</code></div>
+          <p class="hint">Базовый адрес API</p>
+          <code id="api-base"></code>
+          <button type="button" class="btn" id="api-docs" aria-haspopup="dialog" aria-controls="docs-dialog">Открыть документацию</button>
+        </section>
+      </div>
       <section id="resource-panel" class="card resource-panel" aria-labelledby="setting-title" hidden>
         <div class="resource-tools">
           <div>
@@ -442,6 +475,16 @@
       </form>
     </div>
     <div class="toasts" id="setting-notices" role="status" aria-live="polite"></div>
+  </dialog>
+  <dialog id="docs-dialog" aria-label="Документация API">
+    <header class="setting-header">
+      <button type="button" class="setting-back" id="docs-back" autofocus>
+        <svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="m10 5-7 7 7 7M3 12h18"/></svg>
+        API и интеграции
+      </button>
+      <a class="btn btn-sm" href="/api-docs.html" target="_blank" rel="noopener noreferrer">В браузере ↗</a>
+    </header>
+    <iframe id="docs-frame" title="Справочник RakCRMP API"></iframe>
   </dialog>
   <dialog class="sheet-wrap" id="sheet-wrap" aria-labelledby="sheet-title"><div class="sheet" id="sheet"></div></dialog>
   <div class="toasts" id="toasts" role="status" aria-live="polite"></div>

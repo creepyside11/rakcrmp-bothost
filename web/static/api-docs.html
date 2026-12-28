@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <title>Справочник API · RakCRMP</title>
+  <link rel="icon" href="/brand/mark.svg">
+  <link rel="stylesheet" href="/style.css?v=rak-4">
+  <link rel="stylesheet" href="/api-docs.css?v=1">
+  <script defer src="/api-docs.js?v=1"></script>
+</head>
+<body>
+  <header class="docs-head">
+    <div>
+      <img src="/brand/wordmark.svg" width="135" height="22" alt="RakCRMP">
+      <button id="menu" class="btn btn-sm" aria-controls="navigation" aria-expanded="false">Разделы</button>
+      <a class="btn btn-sm" href="/api/v1/openapi.json" download="rakcrmp-v1.json">OpenAPI ↓</a>
+    </div>
+  </header>
+  <div class="layout">
+    <nav id="navigation" aria-label="Разделы документации">
+      <input id="find" type="search" aria-label="Найти метод" placeholder="Найти метод">
+      <a href="#intro">Быстрый старт</a>
+      <div id="method-links"></div>
+      <p class="hint" id="empty" hidden>Методы не найдены</p>
+      <a href="#errors">Ответы и ошибки</a>
+    </nav>
+    <main>
+      <section id="intro">
+        <p class="eyebrow">Справочник · REST v1</p>
+        <h1>RakCRMP API</h1>
+        <p>Подключите своё приложение к активному проекту. Начните с чтения списка ботов. Этот запрос не меняет состояние аккаунтов.</p>
+        <ol>
+          <li>В Mini App откройте «Настройки» → «API и интеграции» и создайте ключ. Сохраните его в менеджере секретов.</li>
+          <li>Запустите команды в Bash и вставьте ключ в скрытом приглашении. Используйте HTTPS. Передавайте ключ только в заголовке <code>Authorization</code>.</li>
+        </ol>
+        <div id="quick"></div>
+        <p>При успехе вернутся <code>ok=true</code>, код проекта <code>project</code> и массив <code>bots</code>. В следующих примерах замените номера на свои. Завершив работу, выполните <code>unset RAK_KEY</code>.</p>
+        <details>
+          <summary>Пример ответа со списком ботов</summary>
+          <pre>{
+  "ok": true,
+  "project": "br",
+  "bots": [{
+    "id": 7, "nickname": "Ivan_Test",
+    "server": "RED", "banned": false,
+    "status": "Остановлен",
+    "task": "lvl", "task_locked": ""
+  }]
+}</pre>
+        </details>
+        <h2>Как выбрать проект</h2>
+        <p>API работает с текущим проектом панели. Чтобы исключить случайное переключение, добавьте заголовок <code>X-Rak-Project</code> со значением из первого ответа, например <code>br</code>. При несовпадении запрос вернёт 409.</p>
+        <p class="hint">Тела запросов и ответы передаются в JSON. Максимум 16 КиБ на запрос и 120 запросов в минуту на панель. При перевыпуске ключа обновите его во всех интеграциях.</p>
+      </section>
+      <div id="methods"></div>
+      <p role="status" id="loading">Загружаем методы…</p>
+      <button id="retry" class="btn" hidden>Повторить загрузку</button>
+      <section id="errors">
+        <h2>Ответы и ошибки</h2>
+        <p>Проверяйте HTTP-статус и поле <code>ok</code>. Используйте <code>code</code> для обработки ошибки в программе, <code>error</code> — для сообщения пользователю.</p>
+        <pre>{"ok":false,"code":"bot_not_found","error":"Бот не найден в активном проекте."}</pre>
+        <dl>
+          <dt>200 / 201 / 202</dt><dd>Запрос выполнен, аккаунты созданы или команда запуска принята.</dd>
+          <dt>207</dt><dd>Создана часть партии. Сверьте bots и failed_index до повтора.</dd>
+          <dt>400 / 405 / 413 / 415</dt><dd>Проверьте параметры, метод, размер тела и заголовок Content-Type.</dd>
+          <dt>401</dt><dd>Проверьте ключ и префикс Bearer. Сессия Mini App для этих запросов не подходит.</dd>
+          <dt>404 / 422</dt><dd>Уточните путь, ID бота, сервер или данные аккаунта.</dd>
+          <dt>409</dt><dd>Проверьте проект, занятый ник, текущую партию, блокировку аккаунта или задачи.</dd>
+          <dt>429</dt><dd>Снизьте частоту запросов и повторите через минуту.</dd>
+          <dt>500 / 503</dt><dd>Проверьте доступность панели и бота. Если ответ задержался, команда могла выполниться. Перед повтором перечитайте список ботов.</dd>
+        </dl>
+      </section>
+    </main>
+  </div>
+</body>
+</html>
