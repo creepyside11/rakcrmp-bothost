@@ -16,6 +16,25 @@ from logic.managers import PlayerInfo
 from core.br_auth import _sub_4d368c
 
 
+# Префикс тела RPC CLIENT_JOIN (67). После него идёт длина ника и сам ник.
+#
+# Снято с PCAPdroid_28_дек._17_43_28.pcap и PCAPdroid_28_дек._17_46_01 (1).pcap
+# (серверы surgut 80.66.82.21 и smolensk 80.66.82.68, 28.12.2026):
+#
+#     86 4A 8B 6B 01 6B 06 00 00 00  0d  "Cendy_Brohers"
+#
+# Старое значение 87 4A 8B 6B 02 0B 06 00 00 00 сервер теперь отклоняет:
+# CONNECTION_REJECTED, reason_kick = 1 (Incorrect client version).
+# Префикс зависит от версии игры и менялся у живого клиента так:
+#     06.11 — 86 4A 8B 6B 01 2C 06 00 00 00
+#     12.12 — 86 4A 8B 6B 01 60 06 00 00 00
+#     28.12 — 86 4A 8B 6B 01 6B 06 00 00 00
+#
+# При следующем обновлении игры сверять первые десять байт CLIENT_JOIN из
+# новой записи, а не гадать по версии APK.
+CLIENT_JOIN_PREFIX = bytes.fromhex("864A8B6B016B06000000")
+
+
 class RPCBuilder:
 
     # В заголовке RakNet под id отведено 9 бит: 8 младших + 1 старший.
@@ -100,7 +119,7 @@ class RPCBuilder:
         bs = BitStream()
 
         
-        bs.write_bytes(bytes.fromhex("874A8B6B020B06000000"))
+        bs.write_bytes(CLIENT_JOIN_PREFIX)
         bs.write_bits(len(nickname_bytes), 8)
         bs.write_bytes(nickname_bytes)
 
