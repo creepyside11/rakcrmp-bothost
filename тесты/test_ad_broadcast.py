@@ -26,6 +26,7 @@ class FakeApi:
         self.npc = []
         self.json = []
         self.on_send = None
+        self.events = None
 
     def getbotposition(self):
         return self._pos
@@ -37,6 +38,8 @@ class FakeApi:
 
     def send_json(self, interface_id, data):
         self.json.append((int(interface_id), dict(data)))
+        if self.events is not None:
+            self.events.append(("iid", int(interface_id), dict(data)))
         return True
 
     def send_npc_dialog_response(self, key):
@@ -47,13 +50,24 @@ class FakeApi:
 class FakeSession:
     def __init__(self):
         self.connected = True
+        self.rpc = []
+        self.events = None
+
+    def send_rpc_raw(self, rpc_id, payload=b"", name=""):
+        self.rpc.append((int(rpc_id), bytes(payload), name))
+        if self.events is not None:
+            self.events.append(("rpc", int(rpc_id), bytes(payload)))
+        return True
 
 
 class FakeBot:
     def __init__(self, pos=(100.0, 200.0, 10.0)):
         self.bot_id = 7
+        self.events = []
         self.api = FakeApi(pos)
+        self.api.events = self.events
         self.session = FakeSession()
+        self.session.events = self.events
         self.logs = []
         self.stopping = False
         self.is_banned = False
@@ -201,11 +215,11 @@ class TutorialSkipTests(unittest.TestCase):
 
 
 class TutorialInterfaceTests(unittest.TestCase):
-    """Скип обучения: три пакета интерфейсов из живой записи нового аккаунта.
+    """Скип обучения: кинематик, кнопка RPC 413, серверное меню и пункт.
 
-    Диалогами обучение в BR не отменяется — отмена это пункт клиентского
-    меню. Раньше задача умела только диалоги, поэтому «обучение не
-    скипалось»: аккаунт оставался в учебной сессии, где игроков нет.
+    В версии 28.12 меню «Управление заданием» присылает сервер (RPC 347),
+    а открывает его RPC 413 с телом 0e00000006. Раньше задача умела только
+    отвечать на всплывашку iid=13 и слать пункт вслепую.
     """
 
     def _task(self):
@@ -217,6 +231,8 @@ class TutorialInterfaceTests(unittest.TestCase):
         task._later = lambda delay, fn, note="": fn()
         task._stop_event = mock.Mock(wait=lambda timeout=None: False)
         task.SKIP_MIN_GAP = 0.0
+        # Меню в unit-тестах не приходит: не ждём его три секунды.
+        task.MENU_TIMEOUT = 0.0
         # Защита от дублей проверяется отдельным тестом; здесь она только
         # мешала бы: тесты не растянуты во времени.
         task.CHAIN_GAP = 0.0
@@ -231,19 +247,20 @@ class TutorialInterfaceTests(unittest.TestCase):
         task.on_receive_json(76, {"o": 1, "ur": "Cin_FTUE-1"})
         self.assertEqual(bot.api.json, [(76, {"t": 1})])
 
-    def test_tutorial_goal_presses_then_cancels(self):
-        """Сначала кнопка всплывашки, только потом пункт меню.
+    def test_tutorial_goal_opens_menu_then_cancels(self):
+        """Сначала RPC 413, только потом пункт меню.
 
-        Пока всплывашку не нажали, меню «Прекратить прохождение» не
-        открывается, и пункт уходит в пустоту.
+        Пока меню «Управление заданием» не открыто, пункт «Прекратить
+        прохождение» уходит в пустоту. В 28.12 меню открывает RPC 413 с
+        телом 0e00000006, а не ответ на всплывашку.
         """
         bot, task = self._task()
         task.on_receive_json(39, {"o": 1, "t": 4, "mq": "Подойти к дяде Славе"})
         self.assertEqual(
-            bot.api.json,
+            bot.events,
             [
-                (13, {"c": 13, "t": 1, "s": -1, "b": 0}),
-                (10, {"r": 1, "i": "2. Прекратить прохождение", "l": 1}),
+                ("rpc", 413, b"\x0e\x00\x00\x00\x06"),
+                ("iid", 10, {"r": 1, "i": "2. Прекратить прохождение", "l": 1}),
             ],
         )
 
@@ -253,29 +270,45 @@ class TutorialInterfaceTests(unittest.TestCase):
         task.CHAIN_GAP = 10.0
         task.on_receive_json(13, {"o": 1, "t": 3, "i": "Цель изменена", "s": -1, "b": 0})
         task.on_receive_json(39, {"o": 1, "t": 4, "mq": "Подойти к дяде Славе"})
-        self.assertEqual([iid for iid, _ in bot.api.json], [13, 10])
+        self.assertEqual(
+            [event[0] for event in bot.events], ["rpc", "iid"],
+            f"цепочка ушла дважды: {bot.events}")
 
-    def test_notification_press_precedes_the_menu(self):
-        """Порядок как в записи: всплывашка, пауза, пункт меню."""
+    def test_quest_button_precedes_the_menu_item(self):
+        """RPC 413 уходит раньше выбора пункта, а не наоборот."""
         bot, task = self._task()
         task.on_receive_json(13, {"o": 1, "t": 3, "i": "Цель изменена", "s": -1, "b": 0})
-        self.assertEqual([iid for iid, _ in bot.api.json], [13, 10])
+        self.assertEqual(
+            bot.events,
+            [
+                ("rpc", 413, b"\x0e\x00\x00\x00\x06"),
+                ("iid", 10, {"r": 1, "i": "2. Прекратить прохождение", "l": 1}),
+            ],
+        )
 
-    def test_notification_answer_repeats_its_own_fields(self):
-        """s и b в ответе — из всплывашки обучения, а не наугад."""
+    def test_server_dialog_style2_opens_the_tutorial_menu(self):
+        """RPC 347 со style=2 — признак, что меню реально открыто."""
         bot, task = self._task()
-        # Всплывашка «Цель изменена» сама запускает цепочку, поэтому
-        # смотрим первое нажатие: оно должно нести её собственные поля.
-        task.on_receive_json(
-            13, {"o": 1, "t": 3, "i": "Цель изменена", "s": 7, "b": 2})
-        self.assertEqual(bot.api.json[0], (13, {"c": 13, "t": 1, "s": 7, "b": 2}))
+        task.on_dialog(
+            0, 2,
+            "{E0584B}Управление заданием",
+            "1. Перезапустить задание с конт. точки\n"
+            "2. {E0584B}Прекратить прохождение",
+            "Выбрать", "Закрыть",
+        )
+        self.assertTrue(task._tutorial_menu.is_set())
 
-    def test_foreign_notice_does_not_leak_into_the_press(self):
-        """Всплывашка не про обучение не подменяет s у нажатия."""
+    def test_foreign_dialog_style2_does_not_open_the_tutorial_menu(self):
+        bot, task = self._task()
+        task.on_dialog(0, 2, "Магазин 24/7", "1. Аптечка", "Купить", "Закрыть")
+        self.assertFalse(task._tutorial_menu.is_set())
+
+    def test_foreign_notice_does_not_start_the_skip(self):
+        """Всплывашка не про обучение не должна открывать меню."""
         bot, task = self._task()
         task.on_receive_json(13, {"o": 1, "t": 5, "i": "Пришла зима!", "s": 7, "b": 2})
-        task._press_notification()
-        self.assertEqual(bot.api.json, [(13, {"c": 13, "t": 1, "s": -1, "b": 0})])
+        self.assertEqual(bot.events, [])
+        self.assertEqual(bot.session.rpc, [])
 
     def test_notification_fields_survive_garbage(self):
         """В JSON вместо числа бывает строка и null — падать нельзя."""
@@ -332,25 +365,14 @@ class TutorialInterfaceTests(unittest.TestCase):
         )
         self.assertEqual(bot.api.npc, [])
 
-    def test_press_uses_the_tutorial_notice_fields(self):
-        """Поздняя чужая всплывашка не должна подменить s у нажатия."""
-        bot, task = self._task()
-        task.CHAIN_GAP = 0.0
-        task.on_receive_json(13, {"o": 1, "t": 3, "i": "Цель изменена", "s": -1, "b": 0})
-        # Следующая всплывашка приходит раньше, чем отработала цепочка.
-        task.on_receive_json(13, {"o": 1, "t": 5, "i": "У Вас есть уведомления", "s": 10, "b": 0})
-        self.assertEqual(task._notice, (10, 0))
-        task._press_notification()
-        self.assertEqual(bot.api.json[-1], (13, {"c": 13, "t": 1, "s": -1, "b": 0}))
-
-    def test_press_stops_at_its_own_cap(self):
-        """Даже если пункт меню не уходит, кнопка не жмётся вечно."""
+    def test_menu_button_stops_at_its_own_cap(self):
+        """Даже если меню не открывается, RPC 413 не долбится вечно."""
         bot, task = self._task()
         task.CHAIN_GAP = 0.0
         task.SKIP_TRIES = 2
         for _ in range(20):
-            task._press_notification()
-        self.assertEqual(len(bot.api.json), 4)
+            task._open_tutorial_menu()
+        self.assertEqual(len(bot.session.rpc), 4)
 
     def test_retry_loop_stops_when_server_confirms(self):
         """Сервер снял цель — повторы прекращаются, даже если игроков нет."""
@@ -389,12 +411,24 @@ class TutorialInterfaceTests(unittest.TestCase):
         task.CHAIN_GAP = 10.0
         task._skip_chain()
         task._skip_chain()
-        self.assertEqual([iid for iid, _ in bot.api.json], [13, 10])
+        self.assertEqual(
+            bot.events,
+            [
+                ("rpc", 413, b"\x0e\x00\x00\x00\x06"),
+                ("iid", 10, {"r": 1, "i": "2. Прекратить прохождение", "l": 1}),
+            ],
+        )
 
     def test_menu_is_picked_only_after_the_press(self):
         bot, task = self._task()
         task._skip_chain()
-        self.assertEqual([iid for iid, _ in bot.api.json], [13, 10])
+        self.assertEqual(
+            bot.events,
+            [
+                ("rpc", 413, b"\x0e\x00\x00\x00\x06"),
+                ("iid", 10, {"r": 1, "i": "2. Прекратить прохождение", "l": 1}),
+            ],
+        )
 
     def test_packet_matches_the_capture(self):
         """Пункт уходит с номером и индексом: без них сервер его не понимает."""
@@ -450,14 +484,29 @@ class TutorialInterfaceTests(unittest.TestCase):
         task.on_receive_json(76, {"o": 1, "ur": "Cin_FTUE-2"})
         task.on_receive_json(39, {"mq": "Подойти к дяде Славе"})
         self.assertEqual(
-            [iid for iid, _ in bot.api.json], [76, 13, 10, 76, 13, 10])
+            bot.events,
+            [
+                ("iid", 76, {"t": 1}),
+                ("rpc", 413, b"\x0e\x00\x00\x00\x06"),
+                ("iid", 10, {"r": 1, "i": "2. Прекратить прохождение", "l": 1}),
+                ("iid", 76, {"t": 1}),
+                ("rpc", 413, b"\x0e\x00\x00\x00\x06"),
+                ("iid", 10, {"r": 1, "i": "2. Прекратить прохождение", "l": 1}),
+            ],
+        )
 
     def test_first_skip_fires_without_markers(self):
         """Свежий аккаунт в обучении, даже если маркеры не распознали."""
         bot, task = self._task()
         task.on_receive_json(13, {"o": 1, "t": 3, "i": "Пришла зима!"})
         task._first_skip()
-        self.assertEqual([iid for iid, _ in bot.api.json], [13, 10])
+        self.assertEqual(
+            bot.events,
+            [
+                ("rpc", 413, b"\x0e\x00\x00\x00\x06"),
+                ("iid", 10, {"r": 1, "i": "2. Прекратить прохождение", "l": 1}),
+            ],
+        )
 
     def test_first_skip_does_not_repeat_a_sent_one(self):
         bot, task = self._task()
