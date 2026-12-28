@@ -46,6 +46,9 @@ def _operation(name, title, about, result, *, params=(), body=None, examples=Non
 
 
 def api_schema():
+    connection = {**STRING, "pattern": "^(direct|[a-f0-9]{32})$",
+                  "description": "ID из GET /connections или direct для прямого подключения."}
+    sample_id = "0123456789abcdef0123456789abcdef"
     bot_id = _param("id", "path", {**INT, "minimum": 1}, 7, "ID из списка ботов.")
     limit = _param("limit", "query", {**INT, "minimum": 1, "maximum": MAX_LINES,
                                       "default": MAX_LINES}, 50, "Сколько последних строк вернуть.")
@@ -55,6 +58,7 @@ def api_schema():
         "type": "object", "additionalProperties": False, "required": ["server"],
         "properties": {
             "server": {"oneOf": [INT, STRING], "description": "Номер или точное название сервера."},
+            "connection": connection,
             "nickname": {**nick, "description": "Один ник. Длина зависит от проекта."},
             "nicknames": {**_array(nick), "minItems": 1, "maxItems": BATCH_MAX, "uniqueItems": True,
                           "description": "Уникальные ники без учёта регистра."},
@@ -71,13 +75,15 @@ def api_schema():
         "single": {"summary": "Свой ник", "value": {"server": 1, "nickname": "Ivan_Test", "task": "lvl"}},
         "named": {"summary": "Список ников", "value": {"server": 1, "nicknames": ["Max_Test", "Lev_Test"]}},
         "random": {"summary": "Случайные ники", "value": {"server": 1, "count": 2}},
+        "network": {"summary": "С прокси или VPN", "value": {"server": 1, "connection": sample_id}},
     }
     bots = {"bots": _array(BOT)}
     add = _operation(
         "createBots", "Добавить аккаунты",
         f"Менеджер сразу пытается запустить созданных ботов. Передайте nickname, nicknames или count. "
         f"Без этих полей создаётся один аккаунт со случайным ником. До {BATCH_MAX} за запрос в пределах "
-        "лимита панели. Между добавлениями проходит 2 секунды. Одновременно выполняется одна партия. "
+        "лимита панели. Замените пример connection на ID рабочего подключения. Оно применяется ко всей "
+        "партии, по умолчанию используется direct. Между добавлениями проходит 2 секунды. "
         "При ошибке после частичного успеха код 207, ok=false. В bots уже созданные аккаунты, "
         "failed_index — индекс первой ошибки с нуля. Остаток списка не выполняется.",
         bots, body=create, examples=examples, status=201)
@@ -90,6 +96,19 @@ def api_schema():
                               "Идентификаторы могут совпадать у разных проектов.", bots),
             "post": add,
         },
+        "/connections": {"get": _operation(
+            "connections", "Рабочие прокси и VPN",
+            "Сохранённые узлы, прошедшие последнюю проверку пула. Новая проверка не запускается. "
+            "В connections ищите id, name, type (proxy или vpn), protocol, задержку latency_ms "
+            "и время проверки checked_at в секундах Unix. Добавляйте и проверяйте узлы в разделе «Прокси».",
+            {"connections": _array({"$ref": "#/components/schemas/Connection"})})},
+        "/bots/{id}/connection": {"post": _operation(
+            "setConnection", "Сменить прокси или VPN",
+            "Замените пример connection на id из GET /connections. Активный бот может переподключиться. "
+            "При 409 обновите список. В ответе custom означает подключение без привязки к узлу пула.",
+            {"bot": BOT}, params=[bot_id], body={**_object(connection=connection), "additionalProperties": False},
+            examples={"node": {"summary": "Прокси или VPN", "value": {"connection": sample_id}},
+                      "direct": {"summary": "Напрямую", "value": {"connection": "direct"}}})},
         "/servers": {"get": _operation(
             "servers", "Онлайн серверов",
             "Поле online показывает число игроков, maxonline — вместимость. Список отсортирован по онлайну. "
@@ -129,8 +148,11 @@ def api_schema():
             "schemas": {
                 "Error": _object(ok=BOOL, code=STRING, error=STRING),
                 "Server": _object(id=INT, name=STRING, firstname=STRING, online=INT, maxonline=INT, x2=BOOL),
+                "Connection": _object(id=STRING, name=STRING, type={**STRING, "enum": ["proxy", "vpn"]},
+                                      protocol=STRING, checked_at={"type": "number"},
+                                      latency_ms={"type": "number", "nullable": True}),
                 "Bot": _object(id=INT, nickname=STRING, server=STRING, status=STRING, banned=BOOL,
-                               task=STRING, task_locked=STRING),
+                               task=STRING, task_locked=STRING, connection=STRING),
             },
         },
     }

@@ -15,6 +15,7 @@ from unittest.mock import patch
 import projects
 import br_servers
 from logic import web_bridge
+from logic.vpn_sub import VpnNode
 from web.auth import Auth
 from web.server import App, Handler, PanelServer
 
@@ -27,13 +28,13 @@ class Manager:
         self.calls = []
         self.saved = False
 
-    def add_bot(self, server, nickname, password, default_task):
+    def add_bot(self, server, nickname, password, default_task, proxy=""):
         number = len(self.bots) + 1
         self.calls.append(("add", server))
         bot = SimpleNamespace(
             bot_id=number, nickname=nickname or f"Random_{number}", password=password,
             server_name="RED", default_task_name=default_task, task_locked="", is_banned=False,
-            proxy="socks5://secret@localhost", status="В игре", account_tail=[],
+            proxy=proxy, proxy_node="", status="В игре", account_tail=[],
         )
         bot.set_task = lambda task: setattr(bot, "default_task_name", task)
         self.bots[number] = bot
@@ -45,7 +46,7 @@ class Manager:
     def stop_bot(self, number):
         self.calls.append(("stop", number))
 
-    def save_accounts(self):
+    def save_accounts(self, force=False):
         self.saved = True
 
 
@@ -229,11 +230,51 @@ class IntegrationAPI(unittest.TestCase):
         self.call("v1/bots", raw="{}", status=415)
         self.assertFalse(self.manager.calls)
 
+    def test_pool_selection_for_new_and_existing_accounts(self):
+        self.issue()
+        self.assertEqual(self.call("v1/connections")["connections"], [])
+        proxy = VpnNode("Office", "socks5", "local", 1080, login="private", password="secret")
+        vpn = VpnNode("West", "vless", "host", 443, login="uuid-secret", raw="vless://private")
+        nodes = [proxy, vpn]
+        working = [SimpleNamespace(node=n, checked_at=123, latency_ms=12) for n in nodes]
+        self.manager.proxy_pool = SimpleNamespace(
+            nodes=lambda: nodes, usable=lambda: working, is_banned=lambda key: False,
+            socks_url_for=lambda node: "socks5://private:secret@local:1080" if node is proxy else "socks5://localhost:9000")
+        rows = self.call("v1/connections")["connections"]
+        self.assertEqual([r["type"] for r in rows], ["proxy", "vpn"])
+        self.assertNotIn("private", str(rows))
+        self.assertNotIn("secret", str(rows))
+        selected = rows[1]["id"]
+        created = self.call("v1/bots", {"server": 1, "connection": selected}, status=201)
+        self.assertEqual(created["bots"][0]["connection"], selected)
+        bot = self.manager.bots[1]
+        self.assertEqual(bot.proxy_node, vpn.key)
+        self.assertEqual(bot.proxy, "socks5://localhost:9000")
+
+        def change(number, url, reconnect):
+            self.assertTrue(reconnect)
+            self.assertEqual(number, 1)
+            bot.proxy, bot.proxy_node = ("", "") if url == "direct" else (url, "")
+            return True
+
+        self.manager.set_bot_proxy = change
+        route = "v1/bots/1/connection"
+        self.call(route, {"connection": rows[0]["id"]})
+        self.assertEqual(self.call("v1/bots")["bots"][0]["connection"], rows[0]["id"])
+        self.assertNotIn("secret", str(self.call("v1/bots")))
+        working.pop()
+        self.call(route, {"connection": selected}, status=409)
+        self.assertEqual(bot.proxy_node, proxy.key)
+        self.call("v1/bots", {"server": 1, "connection": selected}, status=409)
+        self.assertEqual(len(self.manager.bots), 1)
+        self.call(route, {"connection": "socks5://example"}, status=400)
+        self.assertEqual(self.call(route, {"connection": "direct"})["bot"]["connection"], "direct")
+
     def test_contract_uses_public_examples_and_no_secret(self):
         key = self.issue()["secret"]
         contract = self.call("v1/openapi.json", headers={})
         self.assertNotIn(key, json.dumps(contract))
-        self.assertEqual(8, sum(len(item) for item in contract["paths"].values()))
+        self.assertEqual(10, sum(len(item) for item in contract["paths"].values()))
         self.assertEqual(contract["security"], [{"bearerAuth": []}])
         with patch.object(web_bridge, "submit", return_value={"ok": False, "error": "secret"}):
             self.assertNotIn("secret", str(self.call("v1/bots", status=503)))

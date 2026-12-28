@@ -12,7 +12,7 @@ from logic.integration_api import ApiError, check_task
 from logic.settings import KNOWN_TASKS, LOCKED_TASKS
 from web.api_schema import BATCH_MAX, api_schema
 
-BOT_ROUTE = re.compile(r"/api/v1/bots/([1-9][0-9]{0,9})/(start|stop|task|logs)")
+BOT_ROUTE = re.compile(r"/api/v1/bots/([1-9][0-9]{0,9})/(start|stop|task|logs|connection)")
 MAX_BODY = 16_384
 
 
@@ -87,7 +87,7 @@ def _bearer(h):
 
 def _command(project, action, **args):
     reply = web_bridge.submit("api_v1", {"project": project, "action": action, **args},
-                              timeout=20 if action in ("add", "start") else 8)
+                              timeout=25 if action in ("add", "start", "connection") else 8)
     if not reply.get("ok") or not isinstance(reply.get("result"), dict):
         # A timeout may happen after the worker picked up the command.
         raise ApiError(503, "worker_unavailable", "Нет ответа от бота. Перед повтором проверьте список.")
@@ -123,8 +123,17 @@ def _server_name(h, value, project):
     return str(row["id"]) if row["id"] > 0 else row["name"]
 
 
+def _connection(data):
+    value = data.get("connection")
+    if not isinstance(value, str) or not re.fullmatch(r"direct|[a-f0-9]{32}", value):
+        _invalid("Передайте connection из GET /api/v1/connections или direct.")
+    return value
+
+
 def _creation(h, project):
-    data = _body(h, ("server", "nickname", "nicknames", "count", "task", "password"))
+    data = _body(h, ("server", "nickname", "nicknames", "count", "task", "password", "connection"))
+    if "connection" in data:
+        _connection(data)
     if len({"nickname", "nicknames", "count"}.intersection(data)) > 1:
         _invalid("Передайте только одно поле из nickname, nicknames и count.")
     if "task" in data:
@@ -149,6 +158,8 @@ def _creation(h, project):
             _invalid(f"Поле count должно быть целым числом от 1 до {BATCH_MAX}.")
         names = [""] * count
     params = {"server": _server_name(h, data.get("server"), project), "size": len(names)}
+    if "connection" in data:
+        params["connection"] = data["connection"]
     if "password" in data:
         params["password"] = password
     if "task" in data:
@@ -181,6 +192,10 @@ def _create(h, project):
 
 
 def _route(h, path, project):
+    if path == "/api/v1/connections":
+        _method(h, "GET")
+        _query(h)
+        return 200, _command(project.key, "connections")
     if path == "/api/v1/tasks":
         _method(h, "GET")
         _query(h)
@@ -216,7 +231,9 @@ def _route(h, path, project):
     else:
         _method(h, "POST")
         _query(h)
-        if action == "task":
+        if action == "connection":
+            args["connection"] = _connection(_body(h, ("connection",)))
+        elif action == "task":
             args["task"] = check_task(_body(h, ("task",)).get("task"))
         else:
             _body(h, (), optional=True)
