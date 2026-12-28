@@ -149,7 +149,49 @@ class LiveViewTests(unittest.TestCase):
         }
         self.assertIn("bot_start:1:1", callbacks)
         self.assertIn("bot_logs:1:1", callbacks)
-        self.assertIn("bot_del:1:1", callbacks)
+        self.assertNotIn("bot_del:1:1", callbacks)
+        self.assertIn("more:1:1", callbacks)
+        _, extra = self.ctrl._section("more", 1, self.manager.bots[1])
+        more = {b.callback_data for row in extra.keyboard for b in row}
+        self.assertIn("bot_del:1:1", more)
+        self.assertIn("bot_view:1:1", more)
+
+    def test_compact_list_and_sections(self):
+        self.manager.bots = {i: FakeBot(i) for i in range(1, 18)}
+        keyboard, count, pages = self.ctrl._build_pagination_keyboard(2)
+        self.assertEqual((count, pages), (17, 3))
+        self.assertLessEqual(len(keyboard.keyboard), 7)
+        main = {b.callback_data for row in keyboard.keyboard for b in row}
+        self.assertTrue({"groups:2", "tools:2", "page:1", "page:3", "settings_menu:2",
+                         "bot_view:9:2", "act_batch"} <= main)
+        for section, action in (("tools", "vpn_menu"), ("groups", "act_stopall")):
+            self.assertNotIn(action, main)
+            _, menu = self.ctrl._section(section, 2)
+            buttons = {b.callback_data for row in menu.keyboard for b in row}
+            self.assertTrue({action, "page:2"} <= buttons)
+            self.assertTrue(all(len(item.encode()) <= 64 for item in buttons))
+        self.manager.bots.clear()
+        buttons = self.ctrl._build_pagination_keyboard()[0].keyboard
+        self.assertEqual(len(buttons), 2)
+        self.assertEqual(buttons[0][0].callback_data, "act_batch")
+
+    def test_vpn_pairs_and_account_settings(self):
+        from types import SimpleNamespace as NS
+        rows = [NS(node=NS(key=str(i), name=f"Node {i}", address="host", port=8080,
+                           protocol="socks5"), usable=True, latency_ms=20, reason="")
+                for i in range(10)]
+        self.manager.proxy_pool = NS(
+            statuses=lambda: rows, subscriptions=[],
+            summary=lambda: dict(usable=10, total=10, interval=60, last_refresh=0, last_error=""))
+        self.ctrl._render_vpn_menu(1)
+        keyboard = self.ctrl.bot.send_message.call_args.kwargs["reply_markup"].keyboard
+        self.assertEqual([len(row) for row in keyboard[:4]], [2, 2, 2, 2])
+        self.ctrl._render_vpn_menu(1, page=2)
+        self.assertEqual(self.ctrl._vpn_picks, {"0": "8", "1": "9"})
+        self.ctrl._account_settings(1, 1, 2, message_id=10)
+        keyboard = self.ctrl.bot.edit_message_text.call_args.kwargs["reply_markup"].keyboard
+        self.assertEqual([len(row) for row in keyboard], [1, 4, 1, 5, 1])
+        self.assertEqual(keyboard[-1][0].callback_data, "bot_view:1:2")
 
     def test_card_shows_stop_when_in_game(self):
         self.manager.bots[1].status = "В игре (заспавнен)"

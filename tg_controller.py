@@ -186,14 +186,15 @@ class TelegramBotController:
         # Кнопки со списком ботов на странице
         bot_buttons = []
         for bid, b in page_bots:
-            status_ico = self._format_status_badge(b.status)
-            btn_text = f"#{bid} {b.nickname} [{status_ico}]"
-            btn_style = self._get_bot_button_style(b.status)
+            status = self._format_status_badge(b.status)
+            icon = ("🚫" if b.is_banned else "🟢" if status == "🟢 Онлайн"
+                    else "🟡" if status.startswith("🟢") else "⚪")
+            btn_text = f"{icon} {bid} · {b.nickname or 'Без имени'}"
             bot_buttons.append(
                 types.InlineKeyboardButton(
                     btn_text,
                     callback_data=f"bot_view:{bid}:{page}",
-                    style=btn_style,
+                    style="primary",
                 )
             )
         
@@ -204,59 +205,79 @@ class TelegramBotController:
             else:
                 markup.row(bot_buttons[i])
 
-        # Кнопки пагинации
-        nav_buttons = []
-        if page > 1:
-            if page > 3:
-                nav_buttons.append(types.InlineKeyboardButton("⏪ -3", callback_data=f"page:{max(1, page-3)}", style="primary"))
-            nav_buttons.append(types.InlineKeyboardButton("⬅️", callback_data=f"page:{page-1}", style="primary"))
+        if total_pages > 1:
+            nav = []
+            if page > 1:
+                nav.append(types.InlineKeyboardButton("‹ Назад", callback_data=f"page:{page-1}", style="primary"))
+            nav.append(types.InlineKeyboardButton(f"↻ {page}/{total_pages}", callback_data=f"refresh:{page}", style="primary"))
+            if page < total_pages:
+                nav.append(types.InlineKeyboardButton("Далее ›", callback_data=f"page:{page+1}", style="primary"))
+            markup.row(*nav)
 
-        nav_buttons.append(types.InlineKeyboardButton(f"📄 {page}/{total_pages}", callback_data=f"refresh:{page}", style="primary"))
-
-        if page < total_pages:
-            nav_buttons.append(types.InlineKeyboardButton("➡️", callback_data=f"page:{page+1}", style="primary"))
-            if page + 3 <= total_pages:
-                nav_buttons.append(types.InlineKeyboardButton("+3 ⏩", callback_data=f"page:{min(total_pages, page+3)}", style="primary"))
-
-        markup.row(*nav_buttons)
-
-        # Быстрые глобальные действия
+        add = types.InlineKeyboardButton("＋ Добавить", callback_data="act_batch", style="success")
+        if total_bots:
+            markup.row(add, types.InlineKeyboardButton("Для группы", callback_data=f"groups:{page}", style="primary"))
+        else:
+            markup.row(add)
         markup.row(
-            types.InlineKeyboardButton("▶️ Запустить выбранных", callback_data=f"act_start_some:{page}", style="success"),
-            types.InlineKeyboardButton("⏹ Остановить выбранных", callback_data=f"act_stop_some:{page}", style="danger"),
-        )
-        markup.row(
-            types.InlineKeyboardButton("🌐 Прокси выбранным", callback_data=f"act_proxy_some:{page}", style="primary"),
-            types.InlineKeyboardButton("🎯 Цель выбранным", callback_data=f"act_goal_some:{page}", style="primary"),
-        )
-        markup.row(
-            types.InlineKeyboardButton("🗑 Удалить выбранных", callback_data=f"act_del_some:{page}", style="danger"),
-            types.InlineKeyboardButton("▶️ Всех", callback_data="act_startall", style="success"),
-            types.InlineKeyboardButton("⏹ Всех", callback_data="act_stopall", style="danger")
-        )
-        markup.row(
-            types.InlineKeyboardButton("🧠 ИИ Командир", callback_data="ai_menu", style="primary"),
-            types.InlineKeyboardButton("🛡 Проверить баны", callback_data="act_check_bans", style="primary")
-        )
-        markup.row(
-            types.InlineKeyboardButton("➕ Массовое создание", callback_data="act_batch", style="success"),
-            types.InlineKeyboardButton("🌐 Прокси и VPN", callback_data="vpn_menu", style="primary")
-        )
-        markup.row(
-            types.InlineKeyboardButton(
-                f"🌍 Проект: {self._project_title()}",
-                callback_data="project_menu", style="primary"),
-        )
-        markup.row(
-            types.InlineKeyboardButton("🧩 Lua: загрузить и запустить", callback_data="lua_menu", style="primary"),
-            types.InlineKeyboardButton("⚙️ Настройки", callback_data="settings_menu", style="primary")
-        )
-        markup.row(types.InlineKeyboardButton("📥 Экспорт аккаунтов в TXT", callback_data="export_accounts", style="primary"))
-        markup.row(types.InlineKeyboardButton("📊 CPU, RAM, диск", callback_data="server_resources", style="primary"), types.InlineKeyboardButton("🔎 Логи по нику", callback_data="lua_nick_search", style="primary"))
-        markup.row(
-            types.InlineKeyboardButton("🔄 Обновить список", callback_data=f"page:{page}", style="primary")
-        )
+            types.InlineKeyboardButton("Инструменты", callback_data=f"tools:{page}", style="primary"),
+            types.InlineKeyboardButton("Настройки", callback_data=f"settings_menu:{page}", style="primary"))
         return markup, total_bots, total_pages
+
+    def _section(self, section, page, bot=None):
+        markup = types.InlineKeyboardMarkup(row_width=2)
+        back = f"page:{page}"
+        if section == "groups":
+            text = "<b>Действия с группой</b>\nДля выборочных действий укажите номера аккаунтов после нажатия. Нижняя пара кнопок управляет всеми."
+            markup.row(
+                types.InlineKeyboardButton("Запустить", callback_data=f"act_start_some:{page}", style="success"),
+                types.InlineKeyboardButton("Остановить", callback_data=f"act_stop_some:{page}", style="danger"))
+            markup.row(
+                types.InlineKeyboardButton("Прокси", callback_data=f"act_proxy_some:{page}", style="primary"),
+                types.InlineKeyboardButton("Цель", callback_data=f"act_goal_some:{page}", style="primary"))
+            markup.row(types.InlineKeyboardButton("Удалить выбранных", callback_data=f"act_del_some:{page}", style="danger"))
+            markup.row(
+                types.InlineKeyboardButton("Запустить всех", callback_data="act_startall", style="success"),
+                types.InlineKeyboardButton("Остановить всех", callback_data="act_stopall", style="danger"))
+        elif section == "tools":
+            text = "<b>Инструменты</b>\n" + html.escape(self._project_title())
+            markup.row(
+                types.InlineKeyboardButton("Прокси и VPN", callback_data="vpn_menu", style="primary"),
+                types.InlineKeyboardButton("Проекты", callback_data="project_menu", style="primary"))
+            markup.row(
+                types.InlineKeyboardButton("ИИ Командир", callback_data="ai_menu", style="primary"),
+                types.InlineKeyboardButton("Lua-скрипты", callback_data="lua_menu", style="primary"))
+            markup.row(
+                types.InlineKeyboardButton("Логи по нику", callback_data="lua_nick_search", style="primary"),
+                types.InlineKeyboardButton("Проверить баны", callback_data="act_check_bans", style="primary"))
+            markup.row(
+                types.InlineKeyboardButton("Ресурсы VPS", callback_data="server_resources", style="primary"),
+                types.InlineKeyboardButton("Экспорт TXT", callback_data="export_accounts", style="primary"))
+            markup.row(types.InlineKeyboardButton("↻ Обновить список", callback_data=f"refresh:{page}", style="primary"))
+        else:
+            bid = bot.bot_id
+            back = f"bot_view:{bid}:{page}"
+            text = f"<b>#{bid} · {html.escape(str(bot.nickname))}</b>\nДополнительные действия"
+            markup.row(
+                types.InlineKeyboardButton("Цель LVL", callback_data=f"bot_set_goal:{bid}:{page}", style="primary"),
+                types.InlineKeyboardButton("Обновить /mm", callback_data=f"bot_check_stats:{bid}:{page}", style="primary"))
+            markup.row(
+                types.InlineKeyboardButton("Lua", callback_data=f"lua_account:{bid}:{page}", style="primary"),
+                types.InlineKeyboardButton("Трафик BR", callback_data=f"bot_packets:{bid}:{page}:all", style="primary"))
+            markup.row(types.InlineKeyboardButton("Настройки аккаунта", callback_data=f"account_settings:{bid}:{page}", style="primary"))
+            markup.row(types.InlineKeyboardButton("Удалить аккаунт", callback_data=f"bot_del:{bid}:{page}", style="danger"))
+        markup.row(types.InlineKeyboardButton("‹ К аккаунту" if bot else "‹ К списку", callback_data=back, style="primary"))
+        return text, markup
+
+    def _menu_edit(self, chat_id, message_id, text, markup):
+        if message_id:
+            try:
+                self.bot.edit_message_text(text, chat_id=chat_id, message_id=message_id, reply_markup=markup)
+                return
+            except Exception as exc:
+                if "not modified" in str(exc).lower():
+                    return
+        self.bot.send_message(chat_id, text, reply_markup=markup)
 
     def _lua_admin(self, user_id, chat):
         return bool(self.admin_ids) and user_id in self.admin_ids and getattr(chat, "type", "") == "private" and getattr(chat, "id", None) == user_id
@@ -325,7 +346,7 @@ class TelegramBotController:
         caption = ('Выберите файл для удаления.' if context == 'manage' else 'Выберите Lua-файл.') if files else 'Файлов пока нет. Загрузите .lua через меню Lua.'
         self.bot.send_message(chat_id, caption, reply_markup=markup)
 
-    def _account_settings(self, chat_id, bid, page):
+    def _account_settings(self, chat_id, bid, page, message_id=None):
         with self.manager._lock: bot=self.manager.bots.get(bid)
         if bot is None: self.bot.send_message(chat_id,'Аккаунт не найден.'); return
         reconnect=getattr(bot,'auto_reconnect',True); stats=getattr(bot,'stats_enabled',True)
@@ -334,15 +355,20 @@ class TelegramBotController:
         mark=lambda flag: '✅' if flag else '⛔️'
         keyboard=types.InlineKeyboardMarkup(row_width=1)
         keyboard.add(types.InlineKeyboardButton(f'{mark(reconnect)} Автопереподключение',callback_data=f'acfg:{bid}:{page}:reconnect',style='primary'))
-        for label,seconds in [('Авто',0),('30 сек',30),('60 сек',60),('120 сек',120)]:
-            keyboard.add(types.InlineKeyboardButton(('✓ ' if min_delay==seconds else '')+'Повтор не раньше: '+label,callback_data=f'acfg:{bid}:{page}:delay:{seconds}',style='primary'))
-        keyboard.add(types.InlineKeyboardButton(f'{mark(stats)} Автопроверка статистики',callback_data=f'acfg:{bid}:{page}:stats',style='primary'))
-        for label,seconds in [('Авто',0),('5 мин',300),('15 мин',900),('30 мин',1800),('60 мин',3600)]:
-            keyboard.add(types.InlineKeyboardButton(('✓ ' if interval==seconds else '')+'Интервал: '+label,callback_data=f'acfg:{bid}:{page}:interval:{seconds}',style='primary'))
-        keyboard.row(types.InlineKeyboardButton('🎯 Задача',callback_data=f'bot_tasks:{bid}:{page}',style='primary'),types.InlineKeyboardButton('🏆 Цель',callback_data=f'bot_set_goal:{bid}:{page}',style='primary'))
-        keyboard.row(types.InlineKeyboardButton('🌐 Прокси',callback_data=f'bot_proxy_menu:{bid}:{page}',style='primary'),types.InlineKeyboardButton('🧩 Lua',callback_data=f'lua_account:{bid}:{page}',style='primary'))
-        keyboard.add(types.InlineKeyboardButton('⬅️ К аккаунту',callback_data=f'bot_view:{bid}:{page}',style='primary'))
-        self.bot.send_message(chat_id,f'⚙️ Настройки аккаунта #{bid} <b>{html.escape(str(bot.nickname))}</b>\nИзменения сохраняются. Отключение переподключения отменяет ожидающий повтор и не разрывает текущую сессию.',reply_markup=keyboard)
+        def options(field, values, current):
+            keyboard.row(*(types.InlineKeyboardButton(
+                ("✓ " if seconds == current else "") + label,
+                callback_data=f"acfg:{bid}:{page}:{field}:{seconds}", style="primary")
+                for label, seconds in values))
+
+        options("delay", [("Авто", 0), ("30 с", 30), ("60 с", 60), ("120 с", 120)], min_delay)
+        keyboard.row(types.InlineKeyboardButton(
+            f"{mark(stats)} Проверка статистики", callback_data=f"acfg:{bid}:{page}:stats", style="primary"))
+        options("interval", [("Авто", 0), ("5 м", 300), ("15 м", 900), ("30 м", 1800), ("60 м", 3600)], interval)
+        keyboard.row(types.InlineKeyboardButton("‹ К аккаунту", callback_data=f"bot_view:{bid}:{page}", style="primary"))
+        text = (f"<b>#{bid} · {html.escape(str(bot.nickname))}</b>\n"
+                "Выберите задержку повтора и интервал статистики. Изменения сохраняются сразу.")
+        self._menu_edit(chat_id, message_id, text, keyboard)
 
     def _lua_start(self, bot_id, name, mode):
         from logic.lua_telegram import prepare_runtime
@@ -370,61 +396,32 @@ class TelegramBotController:
 
     # ---------- настройки ----------
 
-    def _render_settings(self, chat_id, message_id=None, callback_id=None):
+    def _render_settings(self, chat_id, message_id=None, callback_id=None, page=1):
         settings = getattr(self.manager, "settings", None)
         markup = types.InlineKeyboardMarkup(row_width=1)
         if settings is None:
             text = "<b>⚙️ Настройки</b>\n\n<i>Хранилище настроек не поднялось.</i>"
         else:
-            pwd = settings.base_password or "<i>не задан</i>"
-            text = (
-                f"<b>⚙️ Настройки бота</b>\n\n"
-                f"🌍 Проект: <b>{self._project_title()}</b>\n"
-                f"<i>Список серверов, реестр аккаунтов и зона входа берутся "
-                f"у активного проекта.</i>\n\n"
-                f"🔑 Базовый пароль: <code>{pwd}</code>\n"
-                f"<i>Он используется для новых аккаунтов при массовой регистрации.</i>\n\n"
-                f"🎯 Задача по умолчанию: <code>{settings.default_task}</code>\n"
-                f"📦 Лимит партии: <b>{settings.batch_limit}</b>\n"
-                f"<i>Автоматическая замена аккаунтов отключена.</i>"
-            )
-            markup.add(types.InlineKeyboardButton(
-                f"🌍 Проект: {self._project_title()}",
-                callback_data="project_menu", style="success"))
-            markup.add(types.InlineKeyboardButton(
-                "🔑 Изменить базовый пароль",
-                callback_data="set_base_password", style="success"))
-            markup.add(types.InlineKeyboardButton(
-                f"🎯 Задача по умолчанию: {settings.default_task}",
-                callback_data="set_default_task", style="primary"))
-            markup.add(types.InlineKeyboardButton(
-                f"📦 Лимит партии: {settings.batch_limit}",
-                callback_data="set_batch_limit", style="primary"))
             ai_state = "вкл" if settings.captcha_ai_enabled else "выкл"
-            media_state = "медиа" if settings.captcha_ai_media else "без медиа"
-            markup.add(types.InlineKeyboardButton(
-                f"🖼 Капча ИИ: {ai_state} · {media_state}",
-                callback_data="captcha_ai_menu", style="primary"))
             ad = settings.ad_public()
-            markup.add(types.InlineKeyboardButton(
-                f"📣 Реклама: {len(ad['messages'])} сообщ. · {ad['interval']:.0f} с",
-                callback_data="ad_menu", style="primary"))
-        markup.add(types.InlineKeyboardButton(
-            "⬅️ Назад в меню", callback_data="page:1", style="primary"))
-
-        if message_id is None:
-            self.bot.send_message(chat_id, text, reply_markup=markup)
-        else:
-            try:
-                self.bot.edit_message_text(
-                    text, chat_id=chat_id, message_id=message_id, reply_markup=markup)
-            except Exception:
-                self.bot.send_message(chat_id, text, reply_markup=markup)
+            text = (
+                f"<b>Настройки · {html.escape(self._project_title())}</b>\n"
+                f"Новые аккаунты · {html.escape(settings.default_task)} · до {settings.batch_limit} за раз\n"
+                f"Капча ИИ · {ai_state}   Реклама · {len(ad['messages'])} сообщ."
+            )
+            markup.row(
+                types.InlineKeyboardButton("Проект", callback_data="project_menu", style="primary"),
+                types.InlineKeyboardButton("Базовый пароль", callback_data="set_base_password", style="primary"))
+            markup.row(
+                types.InlineKeyboardButton("Задача", callback_data="set_default_task", style="primary"),
+                types.InlineKeyboardButton("Лимит партии", callback_data="set_batch_limit", style="primary"))
+            markup.row(
+                types.InlineKeyboardButton("Капча ИИ", callback_data="captcha_ai_menu", style="primary"),
+                types.InlineKeyboardButton("Реклама", callback_data="ad_menu", style="primary"))
+        markup.row(types.InlineKeyboardButton("‹ К списку", callback_data=f"page:{page}", style="primary"))
+        self._menu_edit(chat_id, message_id, text, markup)
         if callback_id:
-            try:
-                self.bot.answer_callback_query(callback_id)
-            except Exception:
-                pass
+            self.bot.answer_callback_query(callback_id)
 
     def _ask_manual_captcha(self, request) -> bool:
         """Отправить капчу человеку в Telegram. False — отправить не вышло."""
@@ -1152,7 +1149,7 @@ class TelegramBotController:
         # «в игре».
         point_str = self._point_line(b)
         coords_str = self._coords_line(b)
-        proxy_str = f"\n🌐 Прокси: <code>{b.proxy}</code>" if b.proxy else ""
+        proxy_str = f"\n🌐 Прокси: <tg-spoiler>{html.escape(str(b.proxy))}</tg-spoiler>" if b.proxy else ""
         task_str = b.active_task.name if b.active_task else (b.default_task_name or "нет")
         goal_str = (
             f"\n🎯 Цель: <b>{b.target_lvl} lvl</b>" if b.target_lvl
@@ -1161,14 +1158,13 @@ class TelegramBotController:
         bid = b.bot_id
 
         text = (
-            f"<b>👤 Информация о боте #{bid}</b>\n"
-            f"Никнейм: <b>{b.nickname}</b>\n"
+            f"<b>#{bid} · {html.escape(str(b.nickname))}</b>\n"
             f"Сервер: <b>{b.server_name}</b> ({b.host}:{b.port})\n"
             f"Статус: <b>{self._format_status_badge(b.status)}</b>\n"
-            f"Уровень: <b>{b.get_level()}</b>\n"
+            f"Уровень: <b>{b.get_level()}</b> · "
             f"Баланс: <b>{b.get_balance_str()}</b>\n"
             f"Задача: <code>{task_str}</code>{goal_str}{coords_str}{point_str}{loc_str}{proxy_str}\n"
-            f"Пароль: <code>{b.password}</code>"
+            f"Пароль: <tg-spoiler>{html.escape(str(b.password))}</tg-spoiler>"
         )
 
         markup = types.InlineKeyboardMarkup(row_width=2)
@@ -1190,33 +1186,13 @@ class TelegramBotController:
             btn = types.InlineKeyboardButton(
                 "▶️ Запустить", callback_data=f"bot_start:{bid}:{page}", style="success")
 
+        markup.row(btn, types.InlineKeyboardButton("Логи", callback_data=f"bot_logs:{bid}:{page}", style="primary"))
         markup.row(
-            btn,
-            types.InlineKeyboardButton(
-                "📜 Логи", callback_data=f"bot_logs:{bid}:{page}", style="primary"),
-            types.InlineKeyboardButton(
-                "📡 Трафик BR", callback_data=f"bot_packets:{bid}:{page}:all",
-                style="primary"),
-        )
-        markup.row(types.InlineKeyboardButton("🧩 Lua", callback_data=f"lua_account:{bid}:{page}", style="primary"), types.InlineKeyboardButton("⚙️ Настройки аккаунта", callback_data=f"account_settings:{bid}:{page}", style="primary"))
+            types.InlineKeyboardButton("Задача", callback_data=f"bot_tasks:{bid}:{page}", style="primary"),
+            types.InlineKeyboardButton("Прокси", callback_data=f"bot_proxy_menu:{bid}:{page}", style="primary"))
         markup.row(
-            types.InlineKeyboardButton("🔄 Обновить статы (/mm)",
-                                       callback_data=f"bot_check_stats:{bid}:{page}", style="success"),
-            types.InlineKeyboardButton("🎯 Задать задачу",
-                                       callback_data=f"bot_tasks:{bid}:{page}", style="primary")
-        )
-        markup.row(
-            types.InlineKeyboardButton("🏆 Задать цель (LVL)",
-                                       callback_data=f"bot_set_goal:{bid}:{page}", style="primary"),
-            types.InlineKeyboardButton("💬 Чат / Команда",
-                                       callback_data=f"bot_chat:{bid}:{page}", style="primary")
-        )
-        markup.row(
-            types.InlineKeyboardButton("🌐 Прокси",
-                                       callback_data=f"bot_proxy_menu:{bid}:{page}", style="primary"),
-            types.InlineKeyboardButton("❌ Удалить бота",
-                                       callback_data=f"bot_del:{bid}:{page}", style="danger")
-        )
+            types.InlineKeyboardButton("Чат", callback_data=f"bot_chat:{bid}:{page}", style="primary"),
+            types.InlineKeyboardButton("Ещё ›", callback_data=f"more:{bid}:{page}", style="primary"))
         if b.is_banned:
             markup.row(types.InlineKeyboardButton(
                 "🔓 Снять бан", callback_data=f"bot_unban:{bid}:{page}", style="success"))
@@ -1245,6 +1221,9 @@ class TelegramBotController:
                 continue
 
             try:
+                with self._views_lock:
+                    if self._live_views.get((chat_id, message_id)) is not info:
+                        continue
                 if kind == "card":
                     with self.manager._lock:
                         b = self.manager.bots.get(bid)
@@ -1258,8 +1237,8 @@ class TelegramBotController:
                     text, chat_id=chat_id, message_id=message_id, reply_markup=markup
                 )
                 with self._views_lock:
-                    if (chat_id, message_id) in self._live_views:
-                        self._live_views[(chat_id, message_id)]["sig"] = sig
+                    if self._live_views.get((chat_id, message_id)) is info:
+                        info["sig"] = sig
             except Exception as exc:
                 # «message is not modified» — норма, остальное значит, что
                 # окно умерло (удалено, слишком старое). Не копим мусор.
@@ -1276,18 +1255,13 @@ class TelegramBotController:
         page = max(1, min(page, total_pages))
         with self.manager._lock:
             items = sorted(self.manager.bots.items(), key=lambda x: x[0])
-        start = (page - 1) * BOTS_PER_PAGE
-        chunk = items[start:start + BOTS_PER_PAGE]
-
         online = sum(1 for _, b in items if self._format_status_badge(b.status) == "🟢 Онлайн")
         banned = sum(1 for _, b in items if b.is_banned)
 
         lines = [
-            f"<b>🤖 Панель управления ботами</b>",
-            f"🌍 Проект: <b>{self._project_title()}</b>",
-            "",
-            f"Всего: <b>{total}</b> · Онлайн: <b>{online}</b> · Бан: <b>{banned}</b>",
-            f"Страница <b>{page}</b> из <b>{total_pages}</b>",
+            f"<b>{html.escape(self._project_title())} · Аккаунты</b>",
+            f"Всего <b>{total}</b>   🟢 В игре <b>{online}</b>   🚫 Бан <b>{banned}</b>",
+            "🟡 Подключение · ⚪ Не в сети" if total else "Нажмите «Добавить», чтобы создать первый аккаунт.",
         ]
         return "\n".join(lines), markup
 
@@ -1530,28 +1504,14 @@ class TelegramBotController:
                 start = (vpn_page - 1) * VPN_PAGE_SIZE
                 window = statuses[start:start + VPN_PAGE_SIZE]
 
-                for res in window:
+                for number, res in enumerate(window, start + 1):
                     node = res.node
-                    if getattr(res, "status", "") == "banned":
-                        mark = "⛔️"
-                    elif res.usable:
-                        mark = "🟢"
-                    elif res.alive:
-                        mark = "🟡"
-                    else:
-                        mark = "🔴"
-                    latency = f" · {res.latency_ms:.0f}мс" if res.latency_ms else ""
-                    note = f"\n     <i>{res.reason}</i>" if res.reason else ""
-                    lines.append(
-                        f"{mark} <b>{node.name}</b>\n"
-                        f"     <code>{node.address}:{node.port}</code> "
-                        f"[{node.protocol}]{latency}{note}"
-                    )
-                if pages > 1:
-                    lines.append("")
-                    lines.append(f"<i>Страница {vpn_page} из {pages}</i>")
-                lines.append("")
-                lines.append("🟢 рабочий · 🟡 не готов (причина под узлом) · 🔴 недоступен · ⛔️ забанен")
+                    latency = f" · {res.latency_ms:.0f} мс" if res.latency_ms is not None else ""
+                    reason = f" · {html.escape(str(res.reason)[:60])}" if res.reason else ""
+                    lines.append(f"{number}. <b>{html.escape(node.name[:30])}</b> · "
+                                 f"{html.escape(node.protocol)} · <code>{html.escape(node.address)}:{node.port}</code>"
+                                 f"{latency}{reason}")
+                lines.append("\nВыбор узла применит его ко всем ботам.")
                 # Без моста узлы vless/vmess/trojan/ss применить некуда:
                 # бот умеет только SOCKS5. Говорим прямо, что сделать.
                 bridge = getattr(pool, "bridge", None)
@@ -1576,7 +1536,7 @@ class TelegramBotController:
                     lines.append(f"<i>и ещё {len(subs) - VPN_SUB_LIMIT}</i>")
 
             if summary["last_error"]:
-                lines.append(f"\n⚠️ {summary['last_error']}")
+                lines.append(f"\n⚠️ {html.escape(str(summary['last_error']))}")
 
             text = "\n".join(lines)
 
@@ -1584,14 +1544,13 @@ class TelegramBotController:
             # раздаётся всем ботам. Раньше узлы были только текстом, и
             # выбрать конкретный сервер из Telegram было нельзя.
             if statuses:
-                markup.add(types.InlineKeyboardButton(
-                    "— Раздать узел всем ботам —", callback_data="vpn_noop", style="primary"))
                 # callback_data ограничен 64 байтами. Ключ узла теперь
                 # содержит UUID и отпечаток конфига — он длиннее лимита, и
                 # Telegram отвергал всю клавиатуру с BUTTON_DATA_INVALID:
                 # кнопка «Прокси и VPN» просто не открывалась.
                 # В кнопку кладём короткий номер, а ключ держим рядом.
                 self._vpn_picks = {}
+                picks = []
                 for index, res in enumerate(window):
                     node = res.node
                     if getattr(res, "status", "") == "banned":
@@ -1602,11 +1561,12 @@ class TelegramBotController:
                         mark, style = "🟡", "primary"
                     else:
                         mark, style = "🔴", "danger"
-                    label = f"{mark} {node.name[:26]} · {node.protocol}"
+                    label = f"{mark} {start + index + 1} · {node.name[:12]}"
                     token = str(index)
                     self._vpn_picks[token] = node.key
-                    markup.add(types.InlineKeyboardButton(
+                    picks.append(types.InlineKeyboardButton(
                         label, callback_data=f"vpn_pick:{token}", style=style))
+                markup.add(*picks, row_width=2)
 
                 # Листалка: по краям — в начало и в конец.
                 if pages > 1:
@@ -1633,27 +1593,28 @@ class TelegramBotController:
                 # Ссылку подписки в callback_data не влезет: лимит 64 байта,
                 # а URL длиннее. Держим её по короткому номеру рядом.
                 self._vpn_subs = {}
-                markup.add(types.InlineKeyboardButton(
-                    "— Удалить подписку —", callback_data="vpn_noop", style="primary"))
+                subscriptions = []
                 for index, item in enumerate(subs[:VPN_SUB_LIMIT]):
                     token = str(index)
                     self._vpn_subs[token] = str(item.get("url") or "")
                     name = str(item.get("name") or item.get("url") or "подписка")
-                    markup.add(types.InlineKeyboardButton(
-                        f"🗑 {name[:30]}",
-                        callback_data=f"vpn_sub_del:{token}", style="danger"))
+                    subscriptions.append(types.InlineKeyboardButton(
+                        f"🗑 {name[:15]}", callback_data=f"vpn_sub_del:{token}", style="danger"))
+                markup.add(*subscriptions, row_width=2)
 
             if summary["usable"]:
-                markup.add(types.InlineKeyboardButton(
-                    "⚡️ Раздать рабочие всем ботам", callback_data="vpn_apply_all", style="success"))
-                markup.add(types.InlineKeyboardButton(
-                    "🔀 Ротация по узлам (3 бота на узел)", callback_data="vpn_rotate", style="success"))
-            markup.add(types.InlineKeyboardButton("🔄 Проверить сейчас", callback_data="vpn_refresh", style="success"))
-
-        markup.add(types.InlineKeyboardButton("🔗 Добавить VPN-подписку", callback_data="vpn_add_sub", style="success"))
-        markup.add(types.InlineKeyboardButton("🔌 Добавить локальный прокси", callback_data="vpn_add_local", style="success"))
-        markup.add(types.InlineKeyboardButton("🔎 Массовая проверка SOCKS5", callback_data="proxy_batch", style="primary"))
-        markup.add(types.InlineKeyboardButton("⬅️ Назад в меню", callback_data="page:1", style="primary"))
+                markup.row(
+                    types.InlineKeyboardButton("Раздать всем", callback_data="vpn_apply_all", style="success"),
+                    types.InlineKeyboardButton("Ротация · по 3", callback_data="vpn_rotate", style="success"))
+            markup.row(
+                types.InlineKeyboardButton("Проверить пул", callback_data="vpn_refresh", style="primary"),
+                types.InlineKeyboardButton("Тест SOCKS5", callback_data="proxy_batch", style="primary"))
+        if pool is None:
+            markup.row(types.InlineKeyboardButton("Тест SOCKS5", callback_data="proxy_batch", style="primary"))
+        markup.row(
+            types.InlineKeyboardButton("＋ Подписка", callback_data="vpn_add_sub", style="success"),
+            types.InlineKeyboardButton("＋ Прокси", callback_data="vpn_add_local", style="success"))
+        markup.row(types.InlineKeyboardButton("‹ К списку", callback_data="page:1", style="primary"))
 
         if message_id is None:
             self.bot.send_message(chat_id, text, reply_markup=markup)
@@ -1764,6 +1725,29 @@ class TelegramBotController:
             chat_id = call.message.chat.id
             message_id = call.message.message_id
 
+            if data.startswith(("groups:", "tools:", "more:")):
+                parts = data.split(":")
+                section = parts[0]
+                if (len(parts) != (3 if section == "more" else 2)
+                        or not all(v.isascii() and v.isdigit() for v in parts[1:])):
+                    self.bot.answer_callback_query(call.id, "Откройте /menu заново.")
+                    return
+                target = None
+                if section == "more":
+                    with self.manager._lock:
+                        target = self.manager.bots.get(int(parts[1]))
+                    if not target:
+                        self.bot.answer_callback_query(call.id, "Аккаунт не найден.")
+                        return
+                self._forget_view(chat_id, message_id)
+                self.bot.answer_callback_query(call.id)
+                self._menu_edit(chat_id, message_id, *self._section(section, int(parts[-1]), target))
+                return
+
+            if data in ("settings_menu", "settings", "vpn_menu", "project_menu", "ai_menu") or data.startswith(
+                    ("settings_menu:", "bot_tasks:", "bot_proxy_menu:", "bot_packets:", "account_settings:")):
+                self._forget_view(chat_id, message_id)
+
             if data == 'export_accounts':
                 if not self._lua_admin(call.from_user.id, call.message.chat):
                     self.bot.answer_callback_query(call.id, 'Нужен личный чат и заданный ID администратора.', show_alert=True)
@@ -1832,7 +1816,7 @@ class TelegramBotController:
                         target.reconnect_min_delay=int(parts[4])
                     else:self.bot.answer_callback_query(call.id,'Некорректная настройка.',show_alert=True);return
                     self.manager.save_accounts(force=True)
-                self.bot.answer_callback_query(call.id);self._account_settings(chat_id,bid,page);return
+                self.bot.answer_callback_query(call.id);self._account_settings(chat_id,bid,page,message_id);return
             if data == 'lua_files_noop':
                 self.bot.answer_callback_query(call.id);return
             if data.startswith('lua_files_page:'):
@@ -2233,8 +2217,9 @@ class TelegramBotController:
                 self._remember_view(
                     chat_id, getattr(sent, "message_id", None), "list", page=1)
 
-            elif data == "settings_menu":
-                self._render_settings(chat_id, message_id, call.id)
+            elif data.startswith("settings_menu:") or data == "settings_menu":
+                origin = data.partition(":")[2]
+                self._render_settings(chat_id, message_id, call.id, page=int(origin) if origin.isdecimal() else 1)
 
             elif data == "settings":
                 self._render_settings(chat_id, message_id, call.id)
