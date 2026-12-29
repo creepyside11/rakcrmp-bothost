@@ -42,7 +42,6 @@ if ROOT not in sys.path:
 
 from logic import system_resources, web_bridge  # noqa: E402
 from web.auth import Auth  # noqa: E402
-from web.lua_studio import LuaStudio, MAX_BODY as MAX_STUDIO_BODY, StudioError  # noqa: E402
 from web import integration, tg_auth  # noqa: E402
 from web import license as license_check  # noqa: E402
 
@@ -91,7 +90,6 @@ class App:
         self.auth = auth
         self.hosted = hosted
         self.password_login = password_login
-        self.lua_studio = LuaStudio()
         self.api_creation = threading.Lock()
         # Разрешённые попытки входа: без этого пароль можно перебирать.
         self._attempts: dict[str, list[float]] = {}
@@ -249,9 +247,6 @@ class Handler(BaseHTTPRequestHandler):
                         "password_login": self.app.password_login,
                         "key_login": not self.app.hosted})
             return
-        if path == "/api/lua-studio" or path.startswith("/api/lua-studio/"):
-            self._studio(path)
-            return
         if path == "/api/state":
             if not self._authed():
                 self._json({"error": "нужен вход"}, 401)
@@ -295,10 +290,6 @@ class Handler(BaseHTTPRequestHandler):
         ip = self.client_address[0]
         if path.startswith(("/api/v1/", "/api/access-key")):
             return integration.handle(self, path)
-
-        if path == "/api/lua-studio" or path.startswith("/api/lua-studio/"):
-            self._studio(path)
-            return
 
         if path == "/api/tg":
             if not self.app.allow_attempt(ip):
@@ -380,50 +371,6 @@ class Handler(BaseHTTPRequestHandler):
 
         self._json({"error": "не найдено"}, 404)
 
-    def _studio(self, path: str) -> None:
-        if not self._authed():
-            self._json({"error": "нужен вход"}, 401)
-            return
-        studio = self.app.lua_studio
-        action = path.removeprefix("/api/lua-studio").removeprefix("/")
-        try:
-            if self.command == "GET":
-                result = studio.get(action) if action else studio.list_projects()
-            else:
-                result = studio.post(action, self._studio_body(action))
-        except StudioError as error:
-            self._json({"error": str(error)}, error.status)
-            return
-        except (OSError, ValueError):
-            self.log_error("Lua Studio could not process %s", self.command)
-            self._json({"error": "Не удалось обработать запрос студии."}, 500)
-            return
-        self._json(result)
-
-    def _studio_body(self, action: str) -> dict:
-        if self.headers.get_content_type() != "application/json":
-            raise StudioError("Ожидается запрос JSON.", 415)
-        limit = MAX_STUDIO_BODY if action == "upload" else 600_000
-        try:
-            length = int(self.headers.get("Content-Length", "0"))
-        except ValueError:
-            raise StudioError("Некорректный размер запроса.") from None
-        if not 0 < length <= limit:
-            raise StudioError("Пустой или слишком большой запрос.", 413)
-        timeout = self.connection.gettimeout()
-        try:
-            self.connection.settimeout(20)
-            body = json.loads(self.rfile.read(length))
-        except (ValueError, RecursionError):
-            raise StudioError("Некорректный JSON.") from None
-        except TimeoutError:
-            raise StudioError("Загрузка запроса прервалась.", 408) from None
-        finally:
-            self.connection.settimeout(timeout)
-        if not isinstance(body, dict):
-            raise StudioError("Ожидается объект JSON.")
-        return body
-
     # --- мост ---------------------------------------------------------
 
     def _command(self, name: str, payload: dict) -> None:
@@ -436,6 +383,7 @@ class Handler(BaseHTTPRequestHandler):
             "vpn_sub_add", "vpn_sub_del", "settings", "ping", "switch_project",
             "account_logs", "packet_trace", "packet_clear",
             "manual_start", "manual_stop", "manual_state", "manual_chat", "manual_answer",
+            "curator_status", "curator_start", "curator_stop", "curator_config",
         }
         if name not in allowed:
             self._json({"error": f"неизвестная команда: {name}"}, 404)

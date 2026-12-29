@@ -210,6 +210,64 @@ class SettingsCommandTests(unittest.TestCase):
             self.bridge._cmd_settings({"captcha_ai_base_url": "http://plain-http.example"})
 
 
+class CuratorSettingsTests(unittest.TestCase):
+    """Настройки ИИ-куратора: своя модель, http для локального провайдера."""
+
+    def setUp(self):
+        self._tmp = tempfile.NamedTemporaryFile(suffix=".json", delete=False)
+        self._tmp.close()
+        self.path = self._tmp.name
+        self.s = Settings(self.path)
+
+    def tearDown(self):
+        try:
+            os.unlink(self.path)
+        except OSError:
+            pass
+
+    def test_defaults(self):
+        self.assertEqual(self.s.curator_ai_base_url, "https://api.openai.com/v1")
+        self.assertEqual(self.s.curator_ai_model, "gpt-4o-mini")
+        self.assertEqual(self.s.curator_ai_api_key, "")
+        self.assertEqual(self.s.curator_wave_interval, 120.0)
+
+    def test_values_survive_reload(self):
+        self.s.curator_ai_base_url = "http://127.0.0.1:11434/v1/"
+        self.s.curator_ai_api_key = "sk-curator"
+        self.s.curator_ai_model = "qwen2.5:7b"
+        self.s.curator_wave_interval = 45
+        again = Settings(self.path)
+        self.assertEqual(again.curator_ai_base_url, "http://127.0.0.1:11434/v1")
+        self.assertEqual(again.curator_ai_api_key, "sk-curator")
+        self.assertEqual(again.curator_ai_model, "qwen2.5:7b")
+        self.assertEqual(again.curator_wave_interval, 45.0)
+
+    def test_base_url_allows_http_but_rejects_credentials_and_query(self):
+        self.s.curator_ai_base_url = "http://localhost:8080/v1"
+        self.assertEqual(self.s.curator_ai_base_url, "http://localhost:8080/v1")
+        for bad in ("ftp://api.example.com", "https://user:pass@api.example.com/v1",
+                    "https://api.example.com/v1?x=1",
+                    "https://api.example.com/v1#frag"):
+            with self.assertRaises(ValueError, msg=bad):
+                self.s.curator_ai_base_url = bad
+
+    def test_wave_interval_is_clamped(self):
+        self.s.curator_wave_interval = 1
+        self.assertEqual(self.s.curator_wave_interval, 15.0)
+        self.s.curator_wave_interval = 999999
+        self.assertEqual(self.s.curator_wave_interval, 86400.0)
+        self.s.curator_wave_interval = "чепуха"
+        self.assertEqual(self.s.curator_wave_interval, 120.0)
+
+    def test_public_view_hides_api_key(self):
+        self.s.curator_ai_api_key = "sk-curator-secret"
+        public = self.s.curator_public()
+        self.assertNotIn("sk-curator-secret", str(public))
+        self.assertNotIn("api_key", public)
+        self.assertTrue(public["has_key"])
+        self.assertEqual(public["key_hint"], "…cret")
+
+
 class IceBridgeSettingsTests(unittest.TestCase):
     """Задержки «Ледяных мостов»: хранение, границы и геометрия в панели."""
 

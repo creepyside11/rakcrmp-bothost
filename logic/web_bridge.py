@@ -1021,6 +1021,28 @@ class WebBridge:
                 "page": page, "pages": pages,
                 "total": total, "per_page": per_page}
 
+    # --- ИИ-куратор рекламы ------------------------------------------
+
+    def _curator(self):
+        curator = getattr(self.manager, "curator", None)
+        if curator is None:
+            from logic.curator import Curator
+            curator = Curator(self.manager)
+            self.manager.curator = curator
+        return curator
+
+    def _cmd_curator_status(self, args):
+        return self._curator().status()
+
+    def _cmd_curator_start(self, args):
+        return self._curator().start()
+
+    def _cmd_curator_stop(self, args):
+        return self._curator().stop()
+
+    def _cmd_curator_config(self, args):
+        return self._curator().configure(args or {})
+
     def _snapshot(self) -> None:
         """Снимок для панели, когда её нет или бот занят."""
         try:

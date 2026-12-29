@@ -1,7 +1,7 @@
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const TG = window.Telegram?.WebApp;
-const VIEW_NAMES = { accounts: 'Аккаунты', proxy: 'Прокси', create: 'Добавить', lua: 'Студия Lua', more: 'Настройки' };
+const VIEW_NAMES = { accounts: 'Аккаунты', proxy: 'Прокси', create: 'Добавить', curator: 'ИИ Куратор', more: 'Настройки' };
 const TASK_NAMES = {
   lvl: 'Прокачка', quest: 'Квесты', mine: 'Шахта', factory: 'Завод',
   bus: 'Автобус', farm: 'Ферма', level_check: 'Проверка уровня',
@@ -67,7 +67,6 @@ const setFilterServers = picker.bind($('#server-filter'), {
     renderBulk();
   },
 });
-const luaStudio = makeLuaStudio({ picker, get: (path, signal) => request(path, undefined, signal), post: api });
 
 function esc(value) {
   return String(value ?? '').replace(/[&<>"']/g, (char) => (
@@ -85,6 +84,9 @@ function toast(text, kind = '') {
 
 const fail = (error) => toast(error?.message || 'Действие не выполнено', 'bad');
 const good = (text) => toast(text, 'ok');
+const curator = typeof makeCurator === 'function'
+  ? makeCurator({ post: api, esc, toast, fail, good })
+  : { open() {}, close() {}, reset() {} };
 
 let settleSheet = null;
 let cleanupSheet = null;
@@ -183,7 +185,7 @@ function showGateError(message = '') {
 }
 
 async function showGate({ resume = false, message = '' } = {}) {
-  luaStudio.reset();
+  curator.reset();
   clearInterval(S.timer);
   S.timer = null;
   S.token = null;
@@ -1937,7 +1939,8 @@ function showView(name) {
     if (name === 'proxy') loadVpn();
     if (name === 'create') picker.load();
     if (name === 'more') loadSettings();
-    if (name === 'lua') luaStudio.open();
+    if (name === 'curator') curator.open();
+    else curator.close();
   }
 }
 

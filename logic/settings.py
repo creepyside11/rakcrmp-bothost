@@ -75,6 +75,32 @@ DEFAULT_CAPTCHA_BASE_URL = "https://api.openai.com/v1"
 # идентификаторов не помещается в константу. Проверяем только форму.
 _MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$")
 
+# ИИ-куратор рекламной фермы. Это отдельная модель, не капча и не
+# «ИИ Командир»: у куратора свой ключ и свой Base URL. Пустой ключ
+# допустим для локального провайдера без авторизации.
+DEFAULT_CURATOR_BASE_URL = "https://api.openai.com/v1"
+DEFAULT_CURATOR_MODEL = "gpt-4o-mini"
+DEFAULT_CURATOR_WAVE_INTERVAL = 120.0
+CURATOR_WAVE_INTERVAL_MIN = 15.0
+CURATOR_WAVE_INTERVAL_MAX = 86400.0
+
+
+def clean_curator_base_url(value: str) -> str:
+    """Проверить Base URL куратора.
+
+    В отличие от капчи, тут разрешён http: куратор может стоять на
+    локальном Ollama/vLLM. Логин, query и fragment запрещены — ключ и
+    запрос не должны утекать в URL.
+    """
+    value = (value or "").strip().rstrip("/")
+    if not value:
+        return ""
+    parts = urlsplit(value)
+    if (parts.scheme not in ("http", "https") or not parts.hostname
+            or parts.username or parts.password or parts.query or parts.fragment):
+        raise ValueError("Base URL должен быть http/https-адресом без логина и параметров")
+    return value
+
 
 def clean_captcha_base_url(value: str) -> str:
     """Проверить Base URL. Пустая строка — «взять из окружения».
@@ -130,6 +156,12 @@ class Settings:
             # после него.
             "ice_delay_checkpoint": ICE_DELAY_CHECKPOINT,
             "ice_delay_finish": ICE_DELAY_FINISH,
+            # ИИ-куратор рекламной фермы. Волна идёт сама; интервал —
+            # пауза между волнами, а не задержка перед первым запуском.
+            "curator_ai_base_url": DEFAULT_CURATOR_BASE_URL,
+            "curator_ai_api_key": "",
+            "curator_ai_model": DEFAULT_CURATOR_MODEL,
+            "curator_wave_interval": DEFAULT_CURATOR_WAVE_INTERVAL,
         }
         self.load()
 
@@ -153,7 +185,9 @@ class Settings:
                         "captcha_ai_api_key", "captcha_ai_model",
                         "captcha_manual", "ad_messages", "ad_delay",
                         "ad_interval", "ice_delay_checkpoint",
-                        "ice_delay_finish"):
+                        "ice_delay_finish", "curator_ai_base_url",
+                        "curator_ai_api_key", "curator_ai_model",
+                        "curator_wave_interval"):
                 if key in data:
                     self._data[key] = data[key]
 
@@ -291,6 +325,76 @@ class Settings:
         with self._lock:
             self._data["captcha_ai_model"] = value
         self.save()
+
+    # --- ИИ-куратор рекламы ------------------------------------------
+
+    @property
+    def curator_ai_base_url(self) -> str:
+        with self._lock:
+            return str(self._data.get("curator_ai_base_url") or "").strip()
+
+    @curator_ai_base_url.setter
+    def curator_ai_base_url(self, value: str) -> None:
+        value = clean_curator_base_url(value)
+        with self._lock:
+            self._data["curator_ai_base_url"] = value
+        self.save()
+
+    @property
+    def curator_ai_api_key(self) -> str:
+        with self._lock:
+            return str(self._data.get("curator_ai_api_key") or "").strip()
+
+    @curator_ai_api_key.setter
+    def curator_ai_api_key(self, value: str) -> None:
+        value = (value or "").strip()
+        if len(value) > 4096:
+            raise ValueError("Ключ длиннее 4096 символов — это не ключ")
+        with self._lock:
+            self._data["curator_ai_api_key"] = value
+        self.save()
+
+    @property
+    def curator_ai_model(self) -> str:
+        with self._lock:
+            return str(self._data.get("curator_ai_model") or "").strip()
+
+    @curator_ai_model.setter
+    def curator_ai_model(self, value: str) -> None:
+        value = (value or "").strip()
+        if value and not _MODEL_RE.match(value):
+            raise ValueError("ID модели: латиница, цифры и . _ : / -")
+        with self._lock:
+            self._data["curator_ai_model"] = value
+        self.save()
+
+    @property
+    def curator_wave_interval(self) -> float:
+        """Пауза между волнами куратора, секунды."""
+        with self._lock:
+            raw = self._data.get("curator_wave_interval", DEFAULT_CURATOR_WAVE_INTERVAL)
+        return self._clamp_seconds(
+            raw, DEFAULT_CURATOR_WAVE_INTERVAL,
+            CURATOR_WAVE_INTERVAL_MIN, CURATOR_WAVE_INTERVAL_MAX)
+
+    @curator_wave_interval.setter
+    def curator_wave_interval(self, value) -> None:
+        with self._lock:
+            self._data["curator_wave_interval"] = self._clamp_seconds(
+                value, DEFAULT_CURATOR_WAVE_INTERVAL,
+                CURATOR_WAVE_INTERVAL_MIN, CURATOR_WAVE_INTERVAL_MAX)
+        self.save()
+
+    def curator_public(self) -> dict:
+        """Настройки куратора для панели: ключ наружу не отдаётся."""
+        key = self.curator_ai_api_key
+        return {
+            "base_url": self.curator_ai_base_url,
+            "model": self.curator_ai_model,
+            "has_key": bool(key),
+            "key_hint": ("…" + key[-4:]) if key else "",
+            "wave_interval": self.curator_wave_interval,
+        }
 
     @property
     def captcha_manual(self) -> str:
