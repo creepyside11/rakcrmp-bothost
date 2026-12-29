@@ -1722,6 +1722,14 @@ const showApi = makeApiPanel();
 
 const showResources = makeResourceMonitor();
 
+const luaPanel = makeLuaPanel({api, picker, choose, good, fail, settingPage});
+
+async function backFromSetting() {
+  if (!settingPage.open || !await luaPanel.canLeave()) return;
+  if (!settingPage.open) return;
+  settingPage.close();
+}
+
 function showSetting(button) {
   settingPage.dataset.section = button.dataset.setting;
   $('#setting-title').textContent = $('strong', button).textContent;
@@ -1729,7 +1737,8 @@ function showSetting(button) {
     form.hidden = form.id !== button.dataset.setting + '-form';
   }
   $('#setting-notices').replaceChildren();
-  showPanelDialog(settingPage);
+  showPanelDialog(settingPage, backFromSetting);
+  luaPanel.show(button.dataset.setting === 'lua');
   showResources(button.dataset.setting === 'resources');
   showApi(button.dataset.setting === 'api');
   settingPage.scrollTop = 0;
@@ -1923,6 +1932,10 @@ async function clearCaptchaKey() {
 function showView(name) {
   if (!Object.hasOwn(VIEW_NAMES, name)) return;
   const changed = S.view !== name;
+  if (changed) {
+    const order = Object.keys(VIEW_NAMES);
+    $('#app').dataset.direction = order.indexOf(name) > order.indexOf(S.view) ? 'next' : 'prev';
+  }
   S.view = name;
   for (const view of $$('.view')) view.hidden = view.dataset.view !== name;
   for (const button of $$('.dock-btn')) {
@@ -1961,7 +1974,11 @@ function wire() {
     {value: 'always', label: 'Всегда спрашивать меня'},
   ]);
   for (const button of $$('[data-setting]')) button.onclick = () => showSetting(button);
-  $('#setting-back').onclick = () => settingPage.close();
+  $('#setting-back').onclick = backFromSetting;
+  settingPage.addEventListener('cancel', event => {
+    event.preventDefault();
+    backFromSetting();
+  });
   $('#setting-retry').onclick = loadSettings;
   $('#ad-form').onsubmit = onAdSettings;
   $('#ad-messages').oninput = renderAdCount;

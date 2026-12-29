@@ -13,7 +13,9 @@
   <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
   <link rel="stylesheet" href="/curator.css?v=rak-2">
   <script src="/curator.js?v=rak-1" defer></script>
-  <script src="/app.js?v=rak-5" defer></script>
+  <link rel="stylesheet" href="/lua-panel.css?v=1">
+  <script src="/lua-panel.js?v=1" defer></script>
+  <script src="/app.js?v=rak-6" defer></script>
 </head>
 <body>
   <svg width="0" height="0" aria-hidden="true" style="position:absolute">
@@ -275,6 +277,10 @@
         <div class="settings-grid">
           <section class="card setting-links" aria-labelledby="scenarios">
             <h2 id="scenarios">Разделы настроек</h2>
+            <button type="button" class="setting-link" data-setting="lua" aria-haspopup="dialog" aria-controls="setting-page">
+              <svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><use href="#nav-console"/></svg>
+              <span><strong>Lua-боты</strong><small>Частота обновлений, лимиты и параметры скриптов</small></span>
+            </button>
             <button type="button" class="setting-link" data-setting="api" aria-haspopup="dialog" aria-controls="setting-page">
               <svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7-5 5 5 5m10-10 5 5-5 5m-3-14-4 18"/></svg>
               <span><strong>API и интеграции</strong><small>Ключ доступа и документация</small></span>
@@ -334,6 +340,13 @@
   <template id="update-history">
     <div class="updates">
       <details open>
+        <summary><time datetime="2026-12-29">29 декабря 2026</time>Lua-боты и переходы</summary>
+        <ul>
+          <li>В настройках можно выбрать частоту обновлений, задать лимиты и передать параметры отдельным скриптам.</li>
+          <li>Добавили плавные переходы между разделами и окнами. Панель учитывает системное уменьшение движения.</li>
+        </ul>
+      </details>
+      <details>
         <summary><time datetime="2026-12-29">29 декабря 2026</time>ИИ Куратор</summary>
         <ul>
           <li>Вместо студии Lua появился ИИ Куратор рекламы: настройка модели, запуск волн и живой статус.</li>
@@ -448,6 +461,77 @@
         <p id="resource-status" class="hint" role="status"></p>
         <div id="resource-meters" hidden></div>
         <p class="hint">Показатели системы, в которой запущена панель. Лимиты контейнера могут отличаться. Автообновление каждые 10 секунд.</p>
+      </section>
+      <section id="lua-panel" class="form" aria-label="Настройки Lua" hidden>
+        <div class="lua-tabs" role="group" aria-label="Раздел Lua">
+          <button type="button" aria-pressed="true" aria-controls="lua-runtime" id="lua-all">Выполнение</button>
+          <button type="button" aria-pressed="false" aria-controls="lua-script" id="lua-one">Скрипты</button>
+        </div>
+        <p id="lua-status" class="hint" role="status" hidden></p>
+        <button type="button" id="lua-retry" class="btn" hidden>Повторить загрузку</button>
+        <button type="button" class="btn" id="lua-other" aria-haspopup="dialog" aria-controls="server-menu" hidden>Выбрать другой скрипт</button>
+        <form class="form" id="lua-form" hidden>
+          <fieldset id="lua-fields" class="form">
+            <section id="lua-runtime" class="form">
+              <div class="card form">
+                <div class="lua-line">
+                  <h2>Частота обновлений</h2>
+                  <output id="lua-hz" for="lua-tick_ms"></output>
+                </div>
+                <div class="lua-modes" role="group" aria-label="Частота вызовов on_tick">
+                  <button type="button" data-ms="500">
+                    <svg class="nav-glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 20 15 9M6 17C1 7 11 6 20 3c1 10-2 18-11 16"/></svg>
+                    Экономный<small>500 мс</small>
+                  </button>
+                  <button type="button" data-ms="250">
+                    <svg class="nav-glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 18a10 10 0 1 1 18 0H3ZM12 14l4-6M6 12h1m10 0h1m-6-6v1"/></svg>
+                    Баланс<small>250 мс</small>
+                  </button>
+                  <button type="button" data-ms="100">
+                    <svg class="nav-glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M14 2 4 14h7l-1 8 10-12h-7z"/></svg>
+                    Быстрый<small>100 мс</small>
+                  </button>
+                </div>
+                <label class="lua-line" for="lua-tick_ms">Интервал on_tick <b id="lua-ms"></b></label>
+                <input type="range" min="50" max="1000" step="1" id="lua-tick_ms">
+                <p class="hint" id="lua-cost"></p>
+              </div>
+              <div class="card form">
+                <div class="lua-line"><h2>Лимиты скрипта</h2><button class="lua-reset" id="lua-defaults" type="button">По умолчанию</button></div>
+                <label class="lua-limit"><span>Тайм-аут, мс<small>Время на ответ от 500 до 5 000 мс</small></span>
+                  <input id="lua-timeout_ms" type="number" inputmode="numeric" min="500" max="5000" required></label>
+                <label class="lua-limit"><span>Очередь событий<small>От 50 до 1 000. Лишние события пропускаются</small></span>
+                  <input id="lua-events" type="number" inputmode="numeric" min="50" max="1000" required></label>
+                <label class="lua-limit"><span>Таймеры<small>От 8 до 256 одновременно</small></span>
+                  <input id="lua-timers" type="number" inputmode="numeric" min="8" max="256" required></label>
+                <label class="lua-limit"><span>Действия за вызов<small>От 1 до 32 команд за один вызов</small></span>
+                  <input id="lua-actions" type="number" inputmode="numeric" min="1" max="32" required></label>
+              </div>
+              <p class="hint">Общие настройки для всех проектов. Изменения вступят в силу при следующем запуске Lua-бота или дополнения. Работающие скрипты сохранят прежние лимиты.</p>
+            </section>
+            <section id="lua-script" class="card form" hidden>
+              <h2>Параметры скрипта</h2>
+              <button type="button" id="lua-file" class="server-trigger choice-trigger" aria-haspopup="dialog" aria-controls="server-menu" aria-expanded="false"></button>
+              <div id="lua-empty" class="form" hidden>
+                <p class="hint">Загрузите файл .lua через Telegram-бота или положите его в scripts/lua. Используйте латинские буквы и цифры в имени файла.</p>
+                <button type="button" class="btn" id="lua-refresh">Обновить список</button>
+              </div>
+              <div id="lua-editor" class="form" hidden>
+                <label class="lua-line">Передавать параметры
+                  <input type="checkbox" role="switch" id="lua-enabled"></label>
+                <p id="lua-effect" class="hint"></p>
+                <div class="lua-line"><h3>Переменные</h3><span id="lua-count" class="hint"></span></div>
+                <div class="form" id="lua-rows"></div>
+                <button class="btn" type="button" id="lua-add">＋ Добавить параметр</button>
+                <p class="hint">Ключ должен совпадать с именем в скрипте. Например, <code>br.setting("delay", 5)</code> прочитает параметр <code>delay</code>. Не вводите пароли и токены.</p>
+              </div>
+            </section>
+          </fieldset>
+          <div class="lua-actions" id="lua-actions-bar">
+            <button type="button" class="btn" id="lua-undo">Отменить</button>
+            <button class="btn btn-solid" id="lua-save" type="submit">Сохранить</button>
+          </div>
+        </form>
       </section>
       <p class="hint" id="setting-status" role="status" hidden></p>
       <button type="button" class="btn" id="setting-retry" hidden>Повторить загрузку</button>

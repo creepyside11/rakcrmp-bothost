@@ -786,6 +786,12 @@ class WebBridge:
         return {"cleared": packet_trace.clear(session)}
 
     def _cmd_settings(self, args):
+        if "lua" in args:
+            from logic.lua_settings import panel
+            try:
+                return {"lua": panel(args["lua"])}
+            except (OSError, UnicodeError, json.JSONDecodeError, RecursionError):
+                raise ValueError("Не удалось прочитать или записать настройки Lua. Проверьте файлы и права доступа.") from None
         settings = getattr(self.manager, "settings", None)
         if settings is None:
             raise ValueError("настройки недоступны")

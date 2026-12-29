@@ -1,0 +1,120 @@
+/* Lua settings use the existing full-page dialog and safe-area insets. */
+#setting-page[data-section="lua"] {
+  --setting-art: url("/art/panel/lua.webp");
+  scroll-padding-bottom: calc(110px + var(--safe-bottom));
+}
+#setting-page[data-section="lua"] :is(#setting-status,#setting-retry) { display:none; }
+#setting-page[data-section="lua"] .setting-heading { margin-bottom: 14px; }
+#setting-page[data-section="lua"] #setting-notices { bottom:calc(82px + var(--safe-bottom)); }
+#lua-fields { padding: 0; border: 0; margin: 0; }
+#lua-panel { font-variant-numeric: tabular-nums; }
+.lua-tabs, .lua-modes { display:grid; gap:8px; grid-template-columns:repeat(3,minmax(0,1fr)); }
+.lua-tabs {
+  position:relative; isolation:isolate; grid-template-columns:1fr 1fr;
+  gap:0; border-radius:15px; background:#e9ebef; padding:4px;
+}
+.lua-tabs::before {
+  position:absolute; z-index:-1; inset:4px auto 4px 4px; content:""; border-radius:11px;
+  width:calc(50% - 4px); background:white; box-shadow:0 2px 6px #10172b12, 0 1px 2px #10172b0a;
+  transition:transform .18s cubic-bezier(.2,.8,.25,1);
+}
+.lua-tabs:has(#lua-one[aria-pressed=true])::before { transform:translateX(100%); }
+.lua-tabs button {
+  min-height:42px; color:var(--dim); font-size:15px; font-weight:645; border-radius:11px;
+  transition:color .16s;
+}
+.lua-tabs [aria-pressed=true] { color:var(--ink); }
+.lua-line, .lua-limit { display:flex; align-items:center; justify-content:space-between; gap:10px; font-weight:620; }
+.lua-line h2 { font-size:clamp(19px,4vw,24px); }
+#lua-hz {
+  color:var(--accent-hover); background:var(--active); border-radius:9px; padding:5px 10px;
+  font-size:15px; font-weight:690; white-space:nowrap;
+}
+.lua-modes button {
+  display:flex; flex-direction:column; align-items:center; gap:3px; padding:14px 0 11px;
+  border:1px solid var(--stroke); border-radius:14px; font-weight:655; font-size:15px;
+  transition:background .16s, color .16s, border-color .16s, transform .16s;
+}
+.lua-modes svg { width:24px; height:24px; margin-bottom:4px; transition:transform .18s; }
+.lua-modes small { color:var(--dim); font-size:13px; font-weight:510; }
+.lua-modes [aria-pressed=true] {
+  background:var(--active); color:var(--accent-hover); border-color:var(--active-stroke);
+  box-shadow:inset 0 0 0 1px var(--active-stroke);
+}
+.lua-modes [aria-pressed=true] svg { transform:translateY(-2px) scale(1.09); }
+.lua-modes [aria-pressed=true] small { color:inherit; }
+#lua-tick_ms { padding:0; margin:-9px 0; accent-color:var(--accent); min-height:38px; cursor:pointer; }
+#lua-ms { font-weight:680; }
+.lua-reset { color:var(--accent-hover); font-size:14px; min-height:36px; font-weight:600; }
+.lua-limit { font-size:15px; }
+.lua-limit + .lua-limit { padding-top:14px; border-top:1px solid var(--stroke); }
+.lua-limit small { display:block; font-size:13px; color:var(--dim); font-weight:470; margin-top:3px; }
+.lua-limit input { width:100px; flex:none; text-align:center; font-size:16px; }
+.lua-actions {
+  display:grid; grid-template-columns:1fr 1.6fr; gap:10px; position:sticky;
+  bottom:0; background:var(--bg); padding:12px 0 calc(12px + var(--safe-bottom));
+  box-shadow:0 -10px 12px -5px var(--bg);
+}
+#lua-save:disabled { background:#e6e9ee; color:var(--dim); border-color:transparent; opacity:1; }
+#lua-file { overflow-wrap:anywhere; text-align:left; font-family:var(--mono); font-size:14px; }
+#lua-enabled {
+  appearance:none; padding:3px; width:46px; height:27px; background:#8b919d; cursor:pointer;
+  border:0; border-radius:30px; transition:background .16s;
+}
+#lua-enabled::before {
+  content:""; display:block; width:21px; height:21px; border-radius:50%;
+  box-shadow:0 1px 3px #0002; background:white; transition:transform .18s cubic-bezier(.2,.8,.25,1);
+}
+#lua-enabled:checked { background:var(--accent); }
+#lua-enabled:checked::before { transform:translateX(19px); }
+#lua-rows:empty { display:none; }
+.lua-row {
+  display:grid; align-items:center; gap:8px;
+  grid-template-columns:minmax(0,1fr) 92px minmax(0,1.3fr) 44px;
+}
+.lua-key { font-family:var(--mono); font-size:14px; }
+.lua-value { grid-row:1; grid-column:3; min-width:0; }
+.lua-value textarea { display:block; }
+.lua-value label { min-height:44px; }
+.lua-kind { background:var(--bg); border-radius:11px; height:46px; font-size:14px; font-weight:610; }
+.lua-kind::after { content:'⌄'; margin-left:6px; }
+.lua-row .icon { color:var(--bad); }
+@media(max-width:600px) {
+  #lua-panel .card { padding:16px; }
+  .lua-row { grid-template-columns:minmax(0,1fr) 84px 44px; gap:6px; }
+  .lua-row + .lua-row { padding-top:14px; border-top:1px solid var(--stroke); }
+  .lua-value { grid-row:2; grid-column:1/-1; }
+  .lua-key { font-size:16px; }
+  .lua-modes { gap:6px; }
+  .lua-modes button { font-size:clamp(12px,3.55vw,15px); }
+  .lua-limit input { width:84px; padding-inline:5px; }
+  .lua-actions .btn { padding-inline:9px; }
+  .lua-reset { flex:none; }
+}
+
+/* Animate navigation, never polling or list refreshes. */
+@media (prefers-reduced-motion:no-preference) {
+  @keyframes rak-view { from { opacity:.32; transform:translateX(var(--rak-shift, 10px)); } }
+  @keyframes rak-rise { from { opacity:0; transform:translateY(12px); } }
+  @keyframes rak-pop { from { opacity:.25; transform:translateY(8px) scale(.985); } }
+  @keyframes rak-backdrop { from { opacity:0; } }
+  @keyframes rak-accent { from { transform:scaleX(.25); opacity:.4; } }
+  .app[data-direction=prev] { --rak-shift:-10px; }
+  .app[data-direction] .view:not([hidden]) { animation:rak-view .18s cubic-bezier(.2,.75,.3,1); }
+  .dock-btn.on::after { animation:rak-accent .18s ease-out; }
+  .dock-btn .nav-glyph, .setting-link::after, .setting-link .nav-glyph { transition:transform .17s ease-out; }
+  .dock-btn.on .nav-glyph { transform:translateY(-1px) scale(1.06); }
+  .setting-link:active .nav-glyph, .lua-modes button:active { transform:scale(.94); }
+  .setting-link:hover::after { transform:translateX(2px) rotate(-45deg); }
+  #setting-page[open] .setting-body, #docs-dialog[open], #lua-script:not([hidden]),
+  #lua-runtime:not([hidden]), #lua-editor .lua-row:last-child { animation:rak-rise .18s cubic-bezier(.2,.8,.25,1); }
+  #server-menu[open], .sheet-wrap[open], .toast { animation:rak-pop .18s cubic-bezier(.2,.8,.25,1); }
+  dialog[open]::backdrop { animation:rak-backdrop .16s ease-out; }
+  @supports (transition-behavior: allow-discrete) {
+    #setting-page, #docs-dialog {
+      transition:opacity .16s, display .16s allow-discrete, overlay .16s allow-discrete;
+    }
+    #setting-page:not([open]), #docs-dialog:not([open]) { opacity:0; }
+    @starting-style { #setting-page[open], #docs-dialog[open] { opacity:0; } }
+  }
+}

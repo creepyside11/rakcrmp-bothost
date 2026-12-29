@@ -10,6 +10,7 @@ import time
 from logic.events import emitter
 from logic.lua_engine import LuaScript, LuaScriptError, _hex, _json_safe
 from logic.lua_routes import RouteController, save_route
+from logic.lua_settings import launch_limits
 from logic.lua_log import sink as lua_log_sink
 from runtime_paths import state_path
 
@@ -36,14 +37,16 @@ def list_scripts():
 
 
 class LuaRuntime:
-    def __init__(self, bot, path, *, mode='addon', armed=True, packets=False, own_ui=False, tick=0.25):
+    def __init__(self, bot, path, *, mode='addon', armed=True, packets=False, own_ui=False, tick=None):
         if mode not in ('addon', 'bot'):
             raise ValueError('режим: addon или bot')
         self.bot, self.mode, self.path = bot, mode, path
         self.packets = bool(packets)
         self.own_ui = mode == 'bot' or bool(own_ui)
-        self.tick = max(0.05, float(tick))
-        self.events = queue.Queue(maxsize=MAX_EVENTS)
+        limits = launch_limits()
+        self.tick = limits['tick_ms'] / 1000 if tick is None else max(0.05, float(tick))
+        self.events = queue.Queue(maxsize=min(MAX_EVENTS, limits['events']))
+        self.max_timers = min(MAX_TIMERS, limits['timers'])
         self.stop_event = threading.Event()
         self._timers = []
         self._named_timers = {}
@@ -60,6 +63,8 @@ class LuaRuntime:
         self.route = RouteController(bot, self._enqueue, self.log, armed=armed)
         self.script = LuaScript(path, api=getattr(bot, 'api', None), bot=bot, mode=mode,
                                 armed=armed, log=self.log, schedule=self.schedule,
+                                call_timeout=limits['timeout_ms'] / 1000,
+                                max_actions=limits['actions'], tick_interval=self.tick,
                                 sleep=lambda n:self.stop_event.wait(n),
                                 should_stop=self.stop_event.is_set,
                                 captcha_handler=self.request_captcha, route_handler=self._route_action)
@@ -85,7 +90,7 @@ class LuaRuntime:
     def schedule(self, seconds, name, data):
         if not 0 <= seconds <= 3600 or not name or len(name) > 100:
             raise LuaScriptError('некорректный таймер')
-        if len(self._timers) >= MAX_TIMERS:
+        if len(self._timers) >= self.max_timers:
             raise LuaScriptError('слишком много таймеров')
         heapq.heappush(self._timers, (time.monotonic()+seconds, next(self._seq), name, _json_safe(data), None, None))
 
@@ -108,7 +113,7 @@ class LuaRuntime:
         if not isinstance(event, str) or not event.startswith('on_') or len(event) > 100:
             raise LuaScriptError('имя события таймера должно начинаться с on_')
         remaining = [item for item in self._timers if item[4] != timer_id]
-        if len(remaining) >= MAX_TIMERS:
+        if len(remaining) >= self.max_timers:
             raise LuaScriptError('слишком много таймеров')
         self._timers[:] = remaining
         heapq.heapify(self._timers)
@@ -266,7 +271,7 @@ class LuaRuntime:
                         if not timer['repeat']: self._named_timers.pop(timer_id, None)
                         self._feed(name, {'timer_id': timer_id, 'data': data, 'count': timer['count']})
                         if timer['repeat'] and self._named_timers.get(timer_id) is timer and not self.stop_event.is_set():
-                            if len(self._timers) >= MAX_TIMERS:
+                            if len(self._timers) >= self.max_timers:
                                 self._named_timers.pop(timer_id, None)
                                 self.log('[LUA] Повтор таймера отменён: достигнут предел таймеров.')
                             else:
