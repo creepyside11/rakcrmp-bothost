@@ -638,6 +638,70 @@ class LoopTests(unittest.TestCase):
         task._last_dialog_at = time.monotonic() - 60
         return bot, task
 
+    def test_task_started_before_connection_reaches_world_check(self):
+        bot, task = self._task()
+        bot.session.connected = False
+        task.SPAWN_TIMEOUT = .5
+        def connect(_):
+            bot.session.connected = True
+            return False
+        task._sleep = connect
+        task._wait_players = mock.Mock(return_value=1)
+        bot.api.on_send = lambda _: setattr(task, "running", False)
+        task._run_loop()
+        task._wait_players.assert_called_once()
+        self.assertEqual(len(bot.api.chat), 1)
+        self.assertTrue(any("первое сообщение через" in line for line in bot.logs))
+
+    def test_chat_ends_tutorial_without_proving_world(self):
+        bot, task = self._task()
+        task.on_chat_message("Nick: Прохождение пролога прекращено")
+        self.assertFalse(task.report["tutorial_gone"])
+        task.on_chat_message("{FFFFFF}Прохождение пролога {FF0000}прекращено!")
+        self.assertTrue(task.report["tutorial_gone"])
+        self.assertFalse(task._send_skip())
+        self.assertEqual(task.report["players"], 0)
+        self.assertFalse(bot.api.chat)
+
+    def test_prologue_during_world_check_waits_for_real_player(self):
+        bot, task = self._task()
+        stream = {}
+        bot.session.players = types.SimpleNamespace(
+            bot=types.SimpleNamespace(player_id=7), get_streamed_players=stream.copy)
+        task.WORLD_NOTICE = 0
+        task.PLAYERS_TIMEOUT = .5
+        polls = []
+
+        def advance(_):
+            if task.report["phase"] != "проверка мира":
+                return False
+            polls.append(1)
+            self.assertFalse(bot.api.chat)
+            if len(polls) == 1:
+                task.on_chat_message("Прохождение пролога прекращено.")
+                stream[7] = types.SimpleNamespace(name="Self")
+                stream[8] = types.SimpleNamespace(name="Slava", is_npc=True)
+            else:
+                stream[9] = types.SimpleNamespace(name="Real_Player")
+            return False
+
+        task._sleep = advance
+        bot.api.on_send = lambda _: setattr(task, "running", False)
+        task._run_loop()
+        self.assertEqual(len(polls), 2)
+        self.assertEqual(task.report["players"], 1)
+        self.assertEqual(len(bot.api.chat), 1)
+        self.assertTrue(any("пока нет" in line for line in bot.logs))
+        self.assertEqual(sum("первое сообщение через" in line for line in bot.logs), 1)
+
+    def test_stop_during_connection_wait(self):
+        bot, task = self._task()
+        bot.session.connected = False
+        task._sleep = lambda _: task.stop()
+        task._run_loop()
+        self.assertEqual(task.report["phase"], "остановлено")
+        self.assertFalse(bot.api.chat)
+
     def test_no_players_no_messages(self):
         bot, task = self._task()
         calls = []

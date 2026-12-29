@@ -101,6 +101,9 @@ _TUTORIAL_NOTICE = re.compile(r"цель\s+изменен|прогресс\s+с�
 # Кинематик, который идёт уже после обучения. Его появление — признак того,
 # что отмена сработала.
 _POST_TUTORIAL = re.compile(r"cinematic_intro|после\s+обучен")
+_PROLOGUE_ENDED = re.compile(
+    r"(?:\[(?:информация|система|квест)\]\s*:?\s*)?"
+    r"прохождение\s+пролога\s+прекращено[.!]?", re.I)
 
 # «Хочешь пропустить поездку?» — единственное окно, которое клиент
 # подтверждает. Условие составное намеренно: одного «дорог» мало, оно
@@ -205,8 +208,8 @@ class AdBroadcastTask(BaseTask):
     QUIET_SECONDS = 3.0
     # Сколько ждём игроков в стриме, прежде чем попробовать снова.
     PLAYERS_TIMEOUT = 120.0
-    # Пауза между попытками подтвердить мир, если игроков не было.
-    PLAYERS_RETRY = 30.0
+    # Через сколько объяснить ожидание после завершения пролога.
+    WORLD_NOTICE = 10.0
     # Сколько раз проверять мир, прежде чем честно сдаться. Без потолка
     # задача ждала бы пустой мир вечно и молчала в панели.
     PLAYERS_TRIES = 20
@@ -327,7 +330,7 @@ class AdBroadcastTask(BaseTask):
         старому оставила бы задачу «неактивной» навсегда — бот висел бы
         в цикле переподключения и не сказал ни строки.
         """
-        if not self.running or self.bot.stopping or self.bot.is_banned:
+        if not self.running or getattr(self.bot, "stopping", False) or getattr(self.bot, "is_banned", False):
             return False
         if getattr(self.bot, "manual_web_control", False):
             return False
@@ -336,7 +339,7 @@ class AdBroadcastTask(BaseTask):
         session = getattr(self.bot, "session", None)
         if session is None or not getattr(session, "connected", False):
             return False
-        if session is not self.session:
+        if session is not self.session or self.api is not getattr(self.bot, "api", None):
             self.session = session
             self.api = getattr(self.bot, "api", None)
         return True
@@ -536,14 +539,23 @@ class AdBroadcastTask(BaseTask):
             return False
         return self._send_skip()
 
+    def on_chat_message(self, message: str) -> None:
+        # Сервер может подтвердить отмену только в чате, без закрытия цели.
+        # Реплики игроков и сам факт отмены не подтверждают общий мир.
+        if self._active() and _PROLOGUE_ENDED.fullmatch(clean(message)):
+            self._note_tutorial_gone("прохождение пролога прекращено")
+
     def _note_tutorial_gone(self, reason: str) -> None:
         """Отмена принята: снимаем флаг и прекращаем повторы."""
         with self._lock:
             if self._tutorial_gone:
                 return
             self._tutorial_gone = True
-            self._phase = "обучение отменено"
-        self._say(f"обучение отменено ({reason}) — повторы прекращены")
+            if self._players:
+                return
+            if self._phase != "проверка мира":
+                self._phase = "обучение отменено"
+        self._say(f"обучение отменено ({reason}) — повторы прекращены, жду игроков в стриме")
 
     def _send_skip(self) -> bool:
         """Отменить прохождение обучения — пакет как у живого клиента.
@@ -552,7 +564,7 @@ class AdBroadcastTask(BaseTask):
         засыпать сервер пунктом меню нельзя.
         """
         with self._lock:
-            if not self._active():
+            if not self._active() or self._tutorial_gone or self._players:
                 return False
             now = time.monotonic()
             if self._skip_tries >= self.SKIP_TRIES:
@@ -657,36 +669,61 @@ class AdBroadcastTask(BaseTask):
 
     def _wait_spawn(self) -> bool:
         """Дождаться настоящего спавна. True — бот в мире."""
+        # add_bot запускает задачу сразу после запуска сетевого потока.
+        # onconnect видит уже назначенную задачу и не запускает её второй раз.
         deadline = time.monotonic() + self.SPAWN_TIMEOUT
-        announced = False
-        while time.monotonic() < deadline:
-            if self._stop_event.is_set() or not self._active():
+        waiting = False
+        while self.running and not self._stop_event.is_set():
+            if getattr(self.bot, "stopping", False) or getattr(self.bot, "is_banned", False):
+                return False
+            if not self._active() or self.api is None:
+                if time.monotonic() >= deadline:
+                    self._say("подключение не установлено за отведённое время")
+                    return False
+                if not waiting:
+                    self._say("жду подключения перед проверкой спавна")
+                    waiting = True
+                if self._sleep(self.POLL):
+                    return False
+                continue
+            if waiting:
+                deadline = time.monotonic() + self.SPAWN_TIMEOUT
+                waiting = False
+            if time.monotonic() >= deadline:
+                self._say("спавн не подтвердился за отведённое время")
                 return False
             try:
                 pos = self.api.getbotposition()
             except Exception:
                 pos = None
             if is_spawned_position(pos):
-                if not announced:
-                    coords = ", ".join(f"{float(v):.1f}" for v in pos[:3])
-                    self._say(f"спавн подтверждён ({coords})")
-                    announced = True
+                coords = ", ".join(f"{float(v):.1f}" for v in pos[:3])
+                self._say(f"спавн подтверждён ({coords})")
                 return True
             self._sleep(self.POLL)
-        self._say("спавн не подтвердился за отведённое время")
         return False
 
     def _wait_players(self) -> int:
         """Игроки в стриме — единственное доказательство общего мира."""
-        from logic.real_world import wait_players
+        from logic.real_world import streamed_players
 
-        found = wait_players(
-            self.bot, self.PLAYERS_TIMEOUT, log=self._say,
-            expected_session=self.session,
-        )
-        with self._lock:
-            self._players = len(found)
-        return len(found)
+        session = self.session
+        deadline = time.monotonic() + self.PLAYERS_TIMEOUT
+        notice = time.monotonic() + self.WORLD_NOTICE
+        while time.monotonic() < deadline:
+            if not self._active() or self.session is not session:
+                return 0
+            found = streamed_players(self.bot)
+            if found and self.bot.session is session:
+                with self._lock:
+                    self._players = len(found)
+                return len(found)
+            if notice is not None and self._tutorial_gone and time.monotonic() >= notice:
+                self._say("пролог завершён, но игроков в стриме пока нет — продолжаю проверку мира")
+                notice = None
+            if self._sleep(self.POLL):
+                return 0
+        return 0
 
     # --- сообщения ----------------------------------------------------
 
@@ -797,7 +834,7 @@ class AdBroadcastTask(BaseTask):
             tutorial_deadline = time.monotonic() + self.TUTORIAL_WAIT
             while self.running:
                 quiet = time.monotonic() - self._last_dialog_at
-                if quiet >= self.QUIET_SECONDS and not self._verification:
+                if (self._tutorial_gone or quiet >= self.QUIET_SECONDS) and not self._verification:
                     break
                 if time.monotonic() > tutorial_deadline:
                     self._say(f"обучение не затихло за {self.TUTORIAL_WAIT:.0f}с — иду дальше")
@@ -816,12 +853,17 @@ class AdBroadcastTask(BaseTask):
 
             # Мир. Без игроков в чат не пишем: сообщение в пустоту — это
             # лишний признак бота и никакой рекламы.
-            self._start_retry()
+            if not self._tutorial_gone:
+                self._start_retry()
             tries = 0
-            while self.running and self._active():
+            while self.running:
+                if not self._active() and not self._wait_spawn():
+                    return
                 with self._lock:
                     self._phase = "проверка мира"
                 players = self._wait_players()
+                if not self.running:
+                    return
                 if players:
                     self._say(f"игроки есть ({players}) — всё ок, мир подтверждён")
                     break
@@ -834,8 +876,6 @@ class AdBroadcastTask(BaseTask):
                         self._phase = "игроков нет"
                     return
                 self._say(f"игроков рядом нет — жду и повторяю проверку ({tries})")
-                if self._sleep(self.PLAYERS_RETRY):
-                    return
             else:
                 return
             if not self._active():
@@ -877,5 +917,6 @@ class AdBroadcastTask(BaseTask):
             self._say(f"цикл упал: {exc!r}")
         finally:
             with self._lock:
-                if self._phase != "остановлено":
+                self.running = False
+                if self._phase not in ("остановлено", "игроков нет", "нет сообщений"):
                     self._phase = "завершено"
