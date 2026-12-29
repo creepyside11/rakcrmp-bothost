@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="/style.css?v=rak-4">
   <script defer src="/server-picker.js?v=rak-3"></script>
   <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
-  <link rel="stylesheet" href="/curator.css?v=rak-1">
+  <link rel="stylesheet" href="/curator.css?v=rak-2">
   <script src="/curator.js?v=rak-1" defer></script>
   <script src="/app.js?v=rak-5" defer></script>
 </head>
@@ -189,13 +189,13 @@
       </section>
 
       <section class="view curator-view" data-view="curator" aria-labelledby="curator-title" hidden>
-        <div class="hero hero-routes hero-compact curator-hero">
+        <div class="hero hero-compact curator-hero">
           <div class="hero-content">
             <h1 id="curator-title">ИИ Куратор</h1>
             <p id="curator-model">Настрой ИИ-модель и запусти волну рекламы.</p>
             <div class="hero-actions">
               <button type="button" class="btn btn-solid" id="curator-toggle">Запустить</button>
-              <button type="button" class="btn" id="curator-settings-toggle" aria-expanded="false" aria-controls="curator-settings-panel">Настройки</button>
+              <button type="button" class="btn" id="curator-settings-toggle" aria-expanded="false" aria-controls="curator-settings-panel"><svg class="nav-glyph" aria-hidden="true"><use href="#nav-settings"/></svg>Настройки</button>
             </div>
           </div>
         </div>
@@ -240,7 +240,7 @@
             </div>
           </form>
         </section>
-        <section class="card curator-panel">
+        <section class="card curator-panel curator-report">
           <div class="curator-panel-head">
             <div><h2>Последняя волна</h2><p class="hint" id="curator-ai">Волн ещё не было.</p></div>
             <span class="curator-badge" id="curator-badge" hidden>В работе</span>
@@ -249,7 +249,7 @@
           <ul class="curator-servers" id="curator-servers"></ul>
           <p class="hint" id="curator-empty">Нажми «Запустить» — куратор сразу начнёт первую волну.</p>
         </section>
-        <section class="card curator-panel">
+        <section class="card curator-panel curator-guide">
           <h2>Правила куратора</h2>
           <ul class="curator-rules">
             <li>2–3 живых рекламных аккаунта на каждом выбранном сервере; забаненные заменяются новой волной.</li>
